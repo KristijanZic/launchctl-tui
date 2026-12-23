@@ -7,9 +7,13 @@ use common::{Fake, launchd, plists};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use launchctl_tui::{
     cli::Cli,
-    launchd::model::Snapshot,
+    launchd::{
+        logs::{LogEvent, LogLine, MAX_LINES, StyledText, parse_event},
+        model::Snapshot,
+        plist::read_text,
+    },
     tui::{
-        app::{App, Effect, Msg, Pane},
+        app::{App, Effect, Msg, Paged, Pane},
         ui,
     },
 };
@@ -54,6 +58,42 @@ fn selected(app: &App) -> &str {
     app.selected().map_or("", |service| &service.id.label)
 }
 
+/// Switch to the unified log, returning the request's generation.
+fn generation(app: &mut App) -> u64 {
+    while !app.logs.sources[app.logs.choice].0.starts_with("unified") {
+        press(app, KeyCode::Char('t'));
+    }
+    // Requesting a different log and coming back always makes a new request.
+    press(app, KeyCode::Char('t'));
+    for _ in 1..app.logs.sources.len().max(2) {
+        for effect in press(app, KeyCode::Char('t')) {
+            if let Effect::FollowLog(request) = effect {
+                return request.generation;
+            }
+        }
+    }
+    panic!("no log was requested")
+}
+
+fn numbered(range: std::ops::Range<usize>) -> LogEvent {
+    LogEvent::Lines(
+        range
+            .map(|n| LogLine {
+                text: StyledText::plain(format!("line {n}")),
+                ..LogLine::default()
+            })
+            .collect(),
+    )
+}
+
+/// An app with hotkeys selected, which has a stdout log and a unified log.
+async fn app_on_hotkeys() -> App {
+    let mut app = app(&[]).await;
+    type_text(&mut app, "/hotkeys");
+    press(&mut app, KeyCode::Enter);
+    app
+}
+
 fn draw(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| ui::draw(frame, app)).unwrap();
@@ -61,13 +101,17 @@ fn draw(app: &mut App, width: u16, height: u16) -> Terminal<TestBackend> {
 }
 
 #[tokio::test]
-async fn wide_layout() {
+async fn wide_layout_with_log() {
     let mut app = app(&[]).await;
     type_text(&mut app, "/hotkeys");
     press(&mut app, KeyCode::Enter);
     let id = app.selected().unwrap().id.clone();
     let details = launchd(Fake::default()).inspect(&id).await.unwrap();
     app.update(Msg::Inspected(id, Box::new(Ok(details))));
+    let generation = generation(&mut app);
+    let event = r#"{"eventType":"logEvent","timestamp":"2026-01-02 03:04:05.678901+0100","machTimestamp":1,"threadID":1,"messageType":"Error","category":"net","eventMessage":"could not connect"}"#;
+    let lines = parse_event(event).unwrap().1;
+    app.update(Msg::Log(generation, LogEvent::Lines(lines)));
     insta::assert_snapshot!(draw(&mut app, 120, 24).backend());
 }
 
@@ -118,9 +162,9 @@ async fn letters_are_text_while_searching() {
 #[tokio::test]
 async fn a_refresh_keeps_the_selection_and_scroll_position() {
     let mut app = app(&[]).await;
-    draw(&mut app, 80, 14);
+    draw(&mut app, 80, 24);
     press(&mut app, KeyCode::Char('G'));
-    draw(&mut app, 80, 14);
+    draw(&mut app, 80, 24);
     press(&mut app, KeyCode::Char('k'));
     let (label, offset) = (selected(&app).to_owned(), app.offset);
     assert!(offset > 0);
@@ -128,7 +172,7 @@ async fn a_refresh_keeps_the_selection_and_scroll_position() {
     let mut next = portable_snapshot().await;
     next.services.remove(3);
     app.update(Msg::Snapshot(next));
-    draw(&mut app, 80, 14);
+    draw(&mut app, 80, 24);
     assert_eq!(selected(&app), label);
 }
 
@@ -145,7 +189,8 @@ async fn details_for_an_earlier_selection_are_dropped() {
     let mut app = app(&[]).await;
     let stale = app.selected().unwrap().id.clone();
     let effects = press(&mut app, KeyCode::Char('j'));
-    assert_eq!(effects.len(), 1);
+    assert!(matches!(effects[0], Effect::Inspect(_)));
+    assert!(matches!(effects[1], Effect::FollowLog(_)));
     app.update(Msg::Inspected(stale, Box::new(Err("late".into()))));
     assert!(app.details.is_none());
 }
@@ -167,4 +212,105 @@ async fn navigation_stays_in_bounds() {
     assert_eq!(app.cursor, 0);
     press(&mut app, KeyCode::Char('q'));
     assert!(app.quit);
+}
+
+#[tokio::test]
+async fn plist_view_shows_binary_files_as_xml() {
+    let mut app = app(&[]).await;
+    type_text(&mut app, "/example.off");
+    press(&mut app, KeyCode::Enter);
+    let effects = press(&mut app, KeyCode::Char('p'));
+    let Some(Effect::ReadPlist(Some(path))) = effects.into_iter().next() else {
+        panic!("the plist was not requested");
+    };
+    let text = read_text(&plists().join("user-agents/com.example.off.plist"));
+    app.update(Msg::PlistText(path, text));
+    insta::assert_snapshot!(draw(&mut app, 120, 50).backend());
+}
+
+#[tokio::test]
+async fn late_lines_from_another_log_are_dropped() {
+    let mut app = app_on_hotkeys().await;
+    let old = generation(&mut app);
+    let new = generation(&mut app);
+    assert_ne!(old, new);
+    app.update(Msg::Log(old, numbered(0..5)));
+    assert!(app.logs.lines.is_empty());
+    app.update(Msg::Log(new, numbered(0..5)));
+    assert_eq!(app.logs.lines.len(), 5);
+}
+
+#[tokio::test]
+async fn an_unchanged_service_keeps_its_log() {
+    let mut app = app_on_hotkeys().await;
+    let current = generation(&mut app);
+    app.update(Msg::Log(current, numbered(0..5)));
+    let effects = app.update(Msg::Snapshot(portable_snapshot().await));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::FollowLog(_))));
+    assert_eq!(app.logs.lines.len(), 5);
+}
+
+#[tokio::test]
+async fn scrolling_up_pauses_and_the_view_holds_still() {
+    let mut app = app_on_hotkeys().await;
+    let current = generation(&mut app);
+    app.update(Msg::Log(current, numbered(0..MAX_LINES)));
+    app.focus = Pane::Logs;
+    draw(&mut app, 120, 40);
+    let height = app.logs.height;
+    assert_eq!(app.logs.shown, MAX_LINES - height..MAX_LINES);
+
+    press(&mut app, KeyCode::Char('k'));
+    draw(&mut app, 120, 40);
+    assert!(!app.logs.follow);
+    let first = app.logs.lines[app.logs.shown.start].text.text.clone();
+    assert_eq!(first, format!("line {}", MAX_LINES - height - 1));
+
+    // New lines push old ones out, but what's on screen stays.
+    app.update(Msg::Log(current, numbered(MAX_LINES..MAX_LINES + 700)));
+    draw(&mut app, 120, 40);
+    assert_eq!(app.logs.lines.len(), MAX_LINES);
+    assert_eq!(app.logs.lines[app.logs.shown.start].text.text, first);
+
+    press(&mut app, KeyCode::Char('G'));
+    draw(&mut app, 120, 40);
+    assert!(app.logs.follow);
+    assert_eq!(app.logs.shown.end, MAX_LINES);
+    press(&mut app, KeyCode::Char('g'));
+    draw(&mut app, 120, 40);
+    assert_eq!(app.logs.shown.start, 0);
+}
+
+#[tokio::test]
+async fn long_and_wide_log_lines_draw_at_any_size() {
+    let mut app = app_on_hotkeys().await;
+    let current = generation(&mut app);
+    let lines = ["x".repeat(100_000), "日本語".repeat(500), String::new()]
+        .map(|text| LogLine {
+            text: StyledText::parse(&text),
+            ..LogLine::default()
+        })
+        .to_vec();
+    app.update(Msg::Log(current, LogEvent::Lines(lines)));
+    app.focus = Pane::Logs;
+    for (width, height) in [(1, 1), (5, 6), (40, 15), (100, 30), (200, 60)] {
+        for key in ['g', 'j', 'G', 'k'] {
+            press(&mut app, KeyCode::Char(key));
+            draw(&mut app, width, height);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_pager_gets_the_whole_unified_log() {
+    let mut app = app_on_hotkeys().await;
+    let current = generation(&mut app);
+    assert!(press(&mut app, KeyCode::Char('o')).is_empty());
+    assert!(app.notice.is_some());
+    app.update(Msg::Log(current, numbered(0..300)));
+    let effects = press(&mut app, KeyCode::Char('o'));
+    let [Effect::Page(Paged::Text(text))] = effects.as_slice() else {
+        panic!("expected one page request, got {effects:?}");
+    };
+    assert_eq!(text.lines().count(), 300);
 }

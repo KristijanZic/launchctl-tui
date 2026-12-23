@@ -1,5 +1,7 @@
 //! UI state. `update` is the only way it changes, and it does no I/O.
 
+use std::path::PathBuf;
+
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::{
     Config, Matcher, Utf32Str,
@@ -9,12 +11,16 @@ use nucleo_matcher::{
 use crate::{
     cli::{Cli, Filter},
     launchd::{
+        logs::{self, LogEvent, LogRequest, LogTarget},
         model::{Runtime, Service, ServiceId, Snapshot},
         parse::Inspection,
     },
 };
 
-use super::keymap::{self, Command};
+use super::{
+    keymap::{self, Command},
+    logs::LogView,
+};
 
 #[derive(Debug)]
 pub enum Msg {
@@ -22,6 +28,11 @@ pub enum Msg {
     Resize,
     Snapshot(Snapshot),
     Inspected(ServiceId, Box<Result<Inspection, String>>),
+    PlistText(PathBuf, Result<String, String>),
+    /// An event for the log request with this generation.
+    Log(u64, LogEvent),
+    /// Something to tell the user until the next key press.
+    Notice(String),
     Quit,
 }
 
@@ -32,12 +43,33 @@ pub enum Effect {
     Refresh,
     /// Load details for this service, dropping any earlier request.
     Inspect(Option<ServiceId>),
+    ReadPlist(Option<PathBuf>),
+    FollowLog(LogRequest),
+    /// Hand the terminal to `$PAGER`.
+    Page(Paged),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Paged {
+    File(PathBuf),
+    Text(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pane {
     List,
     Details,
+    Logs,
+}
+
+impl Pane {
+    fn next(self) -> Self {
+        match self {
+            Self::List => Self::Details,
+            Self::Details => Self::Logs,
+            Self::Logs => Self::List,
+        }
+    }
 }
 
 /// A visible row: an index into `services`, plus the characters that matched.
@@ -62,7 +94,12 @@ pub struct App {
     pub show_hidden: bool,
     pub filters: Vec<Filter>,
     pub details: Option<(ServiceId, Result<Inspection, String>)>,
+    /// Show the plist's text instead of the summary.
+    pub show_plist: bool,
+    pub plist_text: Option<(PathBuf, Result<String, String>)>,
     pub details_scroll: usize,
+    pub logs: LogView,
+    pub notice: Option<String>,
     /// Heights and extent from the last draw, used for paging and clamping.
     pub list_height: usize,
     pub details_height: usize,
@@ -87,7 +124,11 @@ impl App {
             show_hidden: cli.all,
             filters: cli.filter.clone(),
             details: None,
+            show_plist: false,
+            plist_text: None,
             details_scroll: 0,
+            logs: LogView::default(),
+            notice: None,
             list_height: 1,
             details_height: 1,
             details_lines: 0,
@@ -109,10 +150,25 @@ impl App {
         (self.selected()?.id == *id).then_some(details)
     }
 
+    /// The text of the selected service's plist, once it has been read.
+    pub fn selected_plist_text(&self) -> Option<&Result<String, String>> {
+        let (path, text) = self.plist_text.as_ref()?;
+        (self.selected()?.plist.as_ref()?.path == *path).then_some(text)
+    }
+
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
+        let mut effects = self.apply(msg);
+        // The log to follow depends on the selection, the plist and launchd's
+        // answer, so check it after every change instead of at each cause.
+        effects.extend(self.follow_log());
+        effects
+    }
+
+    fn apply(&mut self, msg: Msg) -> Vec<Effect> {
         match msg {
             Msg::Key(key) => {
                 self.dirty = true;
+                self.notice = None;
                 self.key(key)
             }
             Msg::Resize => {
@@ -127,6 +183,23 @@ impl App {
                     self.details = details;
                     self.dirty = true;
                 }
+                Vec::new()
+            }
+            Msg::PlistText(path, text) => {
+                let text = Some((path, text));
+                if self.plist_text != text {
+                    self.plist_text = text;
+                    self.dirty = true;
+                }
+                Vec::new()
+            }
+            Msg::Log(generation, event) => {
+                self.dirty |= self.logs.receive(generation, event);
+                Vec::new()
+            }
+            Msg::Notice(notice) => {
+                self.notice = Some(notice);
+                self.dirty = true;
                 Vec::new()
             }
             Msg::Quit => {
@@ -149,7 +222,9 @@ impl App {
             self.dirty = true;
         }
         // Run counts can change even when the list doesn't.
-        vec![self.inspect()]
+        let mut effects = vec![self.inspect()];
+        effects.extend(self.show_plist.then(|| self.read_plist()));
+        effects
     }
 
     fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -162,7 +237,9 @@ impl App {
         }
         if self.selected_id() != before {
             self.details_scroll = 0;
+            self.logs.choice = 0;
             effects.push(self.inspect());
+            effects.extend(self.show_plist.then(|| self.read_plist()));
         }
         effects
     }
@@ -196,13 +273,23 @@ impl App {
             Command::Top => self.scroll(isize::MIN),
             Command::Bottom => self.scroll(isize::MAX),
             Command::FocusList => self.focus = Pane::List,
-            Command::FocusDetails => self.focus = Pane::Details,
-            Command::FocusNext => {
+            Command::FocusRight => {
                 self.focus = match self.focus {
                     Pane::List => Pane::Details,
-                    Pane::Details => Pane::List,
+                    Pane::Details | Pane::Logs => Pane::Logs,
                 }
             }
+            Command::FocusNext => self.focus = self.focus.next(),
+            // With three panes, two steps forward is one step back.
+            Command::FocusPrevious => self.focus = self.focus.next().next(),
+            Command::TogglePlist => {
+                self.show_plist = !self.show_plist;
+                self.details_scroll = 0;
+                return self.show_plist.then(|| self.read_plist());
+            }
+            Command::NextLog => self.logs.choice += 1,
+            Command::ToggleFollow => self.logs.toggle_follow(),
+            Command::OpenLog => return self.open_log(),
             Command::Search => {
                 self.searching = true;
                 self.focus = Pane::List;
@@ -236,6 +323,7 @@ impl App {
         let height = match self.focus {
             Pane::List => self.list_height,
             Pane::Details => self.details_height,
+            Pane::Logs => self.logs.height,
         };
         height.saturating_sub(1).max(1) as isize
     }
@@ -247,6 +335,7 @@ impl App {
                 &mut self.details_scroll,
                 self.details_lines.saturating_sub(self.details_height),
             ),
+            Pane::Logs => return self.logs.scroll(by),
         };
         *position = position.saturating_add_signed(by).min(last);
     }
@@ -261,6 +350,32 @@ impl App {
             .selected()
             .filter(|service| matches!(service.runtime, Runtime::Loaded { .. }));
         Effect::Inspect(loaded.map(|service| service.id.clone()))
+    }
+
+    fn read_plist(&self) -> Effect {
+        let plist = self.selected().and_then(|service| service.plist.as_ref());
+        Effect::ReadPlist(plist.map(|plist| plist.path.clone()))
+    }
+
+    /// Switch the log pane if it is following the wrong thing.
+    fn follow_log(&mut self) -> Option<Effect> {
+        let sources = self.selected().map_or_else(Vec::new, |service| {
+            let live = self.selected_details().and_then(|live| live.as_ref().ok());
+            logs::targets(service, live)
+        });
+        self.logs.set_sources(sources).map(Effect::FollowLog)
+    }
+
+    fn open_log(&mut self) -> Option<Effect> {
+        let paged = match self.logs.target()? {
+            LogTarget::File(path) if path.is_file() => Paged::File(path.clone()),
+            LogTarget::Unified(_) if !self.logs.lines.is_empty() => Paged::Text(self.logs.text()),
+            _ => {
+                self.notice = Some("There is no log to open yet".into());
+                return None;
+            }
+        };
+        Some(Effect::Page(paged))
     }
 
     /// Recompute the visible rows. Keeps `selected` under the cursor if it is

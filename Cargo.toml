@@ -16,8 +16,13 @@ nucleo-matcher = "0.3.1"
 plist = "1.11.0"
 ratatui = "0.30"
 rustix = { version = "1.1.7", features = ["process"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.27.0"
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time", "process", "signal"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time", "process", "signal", "io-util"] }
+unicode-width = "0.2.3"
+vte = "0.15.0"
 
 [dev-dependencies]
 insta = "1.49.0"

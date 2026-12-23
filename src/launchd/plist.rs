@@ -120,6 +120,29 @@ pub fn parse(bytes: &[u8]) -> Result<PlistInfo, String> {
     })
 }
 
+/// The most plist text worth showing. Real ones are a few kilobytes.
+const MAX_TEXT: u64 = 1024 * 1024;
+
+/// A plist as readable text: XML as written, binary converted to XML. An
+/// unparseable file is still returned as it is, so the user can see why.
+pub fn read_text(path: &Path) -> Result<String, String> {
+    let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("not a regular file".into());
+    }
+    if metadata.len() > MAX_TEXT {
+        return Err("too large to show".into());
+    }
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    if !bytes.starts_with(b"bplist") {
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
+    }
+    let value = Value::from_reader(Cursor::new(&bytes)).map_err(|e| e.to_string())?;
+    let mut xml = Vec::new();
+    value.to_writer_xml(&mut xml).map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&xml).into_owned())
+}
+
 fn string(dict: &Dictionary, key: &str) -> Option<String> {
     dict.get(key)?.as_string().map(str::to_owned)
 }

@@ -2,6 +2,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::app::Pane;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
     Down,
@@ -11,13 +13,36 @@ pub enum Command {
     Top,
     Bottom,
     FocusList,
-    FocusDetails,
+    FocusRight,
     FocusNext,
+    FocusPrevious,
+    TogglePlist,
+    NextLog,
+    ToggleFollow,
+    OpenLog,
     Search,
     ToggleHidden,
     Back,
     Refresh,
     Quit,
+}
+
+/// When the footer mentions a binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Footer {
+    Always,
+    In(Pane),
+    Never,
+}
+
+impl Footer {
+    pub fn shows_in(self, pane: Pane) -> bool {
+        match self {
+            Self::Always => true,
+            Self::In(only) => only == pane,
+            Self::Never => false,
+        }
+    }
 }
 
 pub struct Binding {
@@ -26,8 +51,7 @@ pub struct Binding {
     /// How the keys are written for the user.
     pub keys_text: &'static str,
     pub help: &'static str,
-    /// Whether the footer shows it.
-    pub footer: bool,
+    pub footer: Footer,
 }
 
 const NONE: KeyModifiers = KeyModifiers::NONE;
@@ -38,7 +62,7 @@ const fn binding(
     keys: &'static [(KeyModifiers, KeyCode)],
     keys_text: &'static str,
     help: &'static str,
-    footer: bool,
+    footer: Footer,
 ) -> Binding {
     Binding {
         command,
@@ -53,100 +77,135 @@ pub const BINDINGS: &[Binding] = &[
     binding(
         Command::Down,
         &[(NONE, KeyCode::Char('j')), (NONE, KeyCode::Down)],
-        "j",
-        "down",
-        true,
+        "j/k",
+        "move",
+        Footer::Always,
     ),
     binding(
         Command::Up,
         &[(NONE, KeyCode::Char('k')), (NONE, KeyCode::Up)],
         "k",
         "up",
-        true,
+        Footer::Never,
     ),
     binding(
         Command::FocusNext,
-        &[(NONE, KeyCode::Tab), (NONE, KeyCode::BackTab)],
+        &[(NONE, KeyCode::Tab)],
         "Tab",
-        "switch pane",
-        true,
+        "pane",
+        Footer::Always,
+    ),
+    binding(
+        Command::FocusPrevious,
+        &[(NONE, KeyCode::BackTab)],
+        "S-Tab",
+        "previous pane",
+        Footer::Never,
     ),
     binding(
         Command::Search,
         &[(NONE, KeyCode::Char('/'))],
         "/",
         "search",
-        true,
+        Footer::In(Pane::List),
     ),
     binding(
         Command::ToggleHidden,
         &[(NONE, KeyCode::Char('a'))],
         "a",
-        "show/hide Apple",
-        true,
+        "Apple",
+        Footer::In(Pane::List),
     ),
     binding(
-        Command::Refresh,
-        &[(CTRL, KeyCode::Char('r'))],
-        "^R",
-        "refresh",
-        true,
+        Command::TogglePlist,
+        &[(NONE, KeyCode::Char('p'))],
+        "p",
+        "plist",
+        Footer::Always,
+    ),
+    binding(
+        Command::NextLog,
+        &[(NONE, KeyCode::Char('t'))],
+        "t",
+        "next log",
+        Footer::Always,
+    ),
+    binding(
+        Command::ToggleFollow,
+        &[(NONE, KeyCode::Char('F'))],
+        "F",
+        "follow",
+        Footer::In(Pane::Logs),
+    ),
+    binding(
+        Command::OpenLog,
+        &[(NONE, KeyCode::Char('o'))],
+        "o",
+        "pager",
+        Footer::Always,
     ),
     binding(
         Command::Quit,
         &[(NONE, KeyCode::Char('q')), (CTRL, KeyCode::Char('c'))],
         "q",
         "quit",
-        true,
+        Footer::Always,
+    ),
+    binding(
+        Command::Refresh,
+        &[(CTRL, KeyCode::Char('r'))],
+        "^R",
+        "refresh",
+        Footer::Never,
     ),
     binding(
         Command::FocusList,
         &[(NONE, KeyCode::Char('h')), (NONE, KeyCode::Left)],
         "h",
-        "focus the list",
-        false,
+        "go to the list",
+        Footer::Never,
     ),
     binding(
-        Command::FocusDetails,
+        Command::FocusRight,
         &[(NONE, KeyCode::Char('l')), (NONE, KeyCode::Right)],
         "l",
-        "focus the details",
-        false,
+        "go right, then down to the logs",
+        Footer::Never,
     ),
     binding(
         Command::Top,
         &[(NONE, KeyCode::Char('g')), (NONE, KeyCode::Home)],
         "g",
         "go to the top",
-        false,
+        Footer::Never,
     ),
     binding(
         Command::Bottom,
         &[(NONE, KeyCode::Char('G')), (NONE, KeyCode::End)],
         "G",
         "go to the bottom",
-        false,
+        Footer::Never,
     ),
     binding(
         Command::PageDown,
         &[(NONE, KeyCode::PageDown), (CTRL, KeyCode::Char('d'))],
         "PgDn",
         "page down",
-        false,
+        Footer::Never,
     ),
     binding(
         Command::PageUp,
         &[(NONE, KeyCode::PageUp), (CTRL, KeyCode::Char('u'))],
         "PgUp",
         "page up",
-        false,
+        Footer::Never,
     ),
     binding(
         Command::Back,
         &[(NONE, KeyCode::Esc)],
         "Esc",
         "clear search, then filters",
-        false,
+        Footer::Never,
     ),
 ];
 

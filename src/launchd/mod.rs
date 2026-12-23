@@ -3,6 +3,7 @@
 pub mod backend;
 pub mod discovery;
 pub mod launchctl;
+pub mod logs;
 pub mod merge;
 pub mod model;
 pub mod parse;

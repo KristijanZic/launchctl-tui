@@ -15,17 +15,21 @@ use crate::{
     tui::app::{App, Pane},
 };
 
-use super::{pane, state_glyph};
+use super::{pane, plist, state_glyph, tabs};
 
 /// Width of the name column.
 const NAMES: usize = 11;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
-    let block = pane(" Details ".into(), app.focus == Pane::Details);
+    let title = tabs(["Details", "Plist"], usize::from(app.show_plist));
+    let block = pane(title, app.focus == Pane::Details);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
     let lines = match app.selected() {
+        Some(service) if app.show_plist => {
+            plist::lines(service, app.selected_plist_text(), inner.width.into())
+        }
         Some(service) => {
             let mut fields = Fields::new(inner.width.into());
             describe(&mut fields, service, app.selected_details());

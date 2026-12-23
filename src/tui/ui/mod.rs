@@ -1,5 +1,8 @@
 mod details;
 mod list;
+mod logs;
+mod plist;
+mod wrap;
 
 use ratatui::{
     Frame,
@@ -19,18 +22,23 @@ const WIDE: u16 = 100;
 pub fn draw(frame: &mut Frame, app: &mut App) {
     let [main, footer] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
-    let halves = [Constraint::Percentage(50); 2];
-    let [left, right] = if main.width >= WIDE {
-        Layout::horizontal(halves).areas(main)
+    let [services, details, logs] = if main.width >= WIDE {
+        let [left, right] = Layout::horizontal([Constraint::Fill(1); 2]).areas(main);
+        let [top, bottom] = Layout::vertical([Constraint::Fill(1); 2]).areas(right);
+        [left, top, bottom]
     } else {
-        Layout::vertical(halves).areas(main)
+        Layout::vertical([Constraint::Fill(1); 3]).areas(main)
     };
-    list::draw(frame, left, app);
-    details::draw(frame, right, app);
+    list::draw(frame, services, app);
+    details::draw(frame, details, app);
+    logs::draw(frame, logs, app);
     draw_footer(frame, footer, app);
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
+    if let Some(notice) = &app.notice {
+        return frame.render_widget(Line::from(format!(" {notice}")).yellow(), area);
+    }
     if let Some(warning) = app.warnings.first() {
         let more = match app.warnings.len() - 1 {
             0 => String::new(),
@@ -46,7 +54,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         BINDINGS
             .iter()
-            .filter(|binding| binding.footer)
+            .filter(|binding| binding.footer.shows_in(app.focus))
             .map(|binding| (binding.keys_text, binding.help))
             .collect()
     };
@@ -65,7 +73,24 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Line::from(spans), area);
 }
 
-fn pane(title: String, focused: bool) -> Block<'static> {
+/// Tab-like names, with the current one standing out.
+fn tabs<'a>(names: impl IntoIterator<Item = &'a str>, current: usize) -> Vec<Span<'a>> {
+    let mut spans = Vec::new();
+    for (index, name) in names.into_iter().enumerate() {
+        if index > 0 {
+            spans.push("│".dark_gray());
+        }
+        let name = Span::from(format!(" {name} "));
+        spans.push(if index == current {
+            name.bold()
+        } else {
+            name.dark_gray()
+        });
+    }
+    spans
+}
+
+fn pane<'a>(title: impl Into<Line<'a>>, focused: bool) -> Block<'a> {
     let border = if focused {
         Style::new().fg(Color::Cyan)
     } else {
@@ -74,7 +99,7 @@ fn pane(title: String, focused: bool) -> Block<'static> {
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(border)
-        .title(Span::styled(title, Style::reset()))
+        .title(title.into().style(Style::reset()))
 }
 
 /// A distinct glyph per state, so colour is never the only cue.
