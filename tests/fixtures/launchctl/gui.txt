@@ -1,0 +1,42 @@
+gui/501 = {
+	type = login
+	handle = 100021
+	service count = 8
+	session = Aqua
+	security context = {
+		uid = 501
+		asid = 100021
+	}
+
+	environment = {
+		PATH => /usr/bin:/bin
+	}
+
+	services = {
+		     812      - 	com.example.hotkeys
+		       0      1 	com.example.sync
+		       0    -15 	com.example.killed
+		       0   (pe) 	com.apple.example.agent
+		       0   (jt) 	com.example.jetsam
+		     934      - 	application.com.example.App.1.2
+		       0      0 	com.example.bundled
+		       0      0 	com.example.twice
+	}
+
+	unmanaged processes = {
+		com.apple.xpc.launchd.unmanaged.sh.900 = {
+			active count = 1
+		}
+	}
+
+	endpoints = {
+	}
+
+	disabled services = {
+		"com.example.off" => disabled
+		"com.example.override" => enabled
+		"com.example.sync" => enabled
+	}
+
+	properties = gui | gui login
+}

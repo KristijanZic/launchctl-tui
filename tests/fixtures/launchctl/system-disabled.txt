@@ -1,0 +1,5 @@
+
+	disabled services = {
+		"com.example.daemon" => enabled
+		"com.apple.ftpd" => disabled
+	}

@@ -1,0 +1,33 @@
+system = {
+	type = system
+	handle = 0
+	security context = {
+		uid = 501
+		asid = 100021
+	}
+
+	environment = {
+		PATH => /usr/bin:/bin
+	}
+
+	services = {
+		     381      - 	com.apple.example.daemon
+		    1174      1 	com.example.daemon
+	}
+
+	unmanaged processes = {
+		com.apple.xpc.launchd.unmanaged.sh.900 = {
+			active count = 1
+		}
+	}
+
+	endpoints = {
+	}
+
+	disabled services = {
+		"com.example.daemon" => enabled
+		"com.apple.ftpd" => disabled
+	}
+
+	properties = gui | gui login
+}

@@ -1,0 +1,6 @@
+
+	disabled services = {
+		"com.example.off" => disabled
+		"com.example.override" => enabled
+		"com.example.sync" => enabled
+	}

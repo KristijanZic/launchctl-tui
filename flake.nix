@@ -52,6 +52,8 @@
           fileset = lib.fileset.unions [
             # Default files from crane (Rust and cargo files)
             (craneLib.fileset.commonCargoSources unfilteredRoot)
+            # Test fixtures and UI snapshots
+            ./tests
             # Include all the .sql migrations as well
             # ./migrations
 

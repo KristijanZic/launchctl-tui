@@ -1,0 +1,22 @@
+gui/501/com.example.bundled = {
+	active count = 1
+	path = /Applications/Example.app/Contents/Library/LaunchAgents/com.example.bundled.plist
+	type = LaunchAgent
+	state = not running
+
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	domain = gui/501 [100021]
+	minimum runtime = 10
+	runs = 1
+	last exit code = 0
+
+	resource coalition = {
+		ID = 1111
+		state = active
+	}
+
+	properties = runatload | inferred program
+}

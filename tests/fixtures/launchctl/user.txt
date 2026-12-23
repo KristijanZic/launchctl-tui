@@ -1,0 +1,34 @@
+user/501 = {
+	type = user
+	handle = 501
+	session = Background
+	security context = {
+		uid = 501
+		asid = 100021
+	}
+
+	environment = {
+		PATH => /usr/bin:/bin
+	}
+
+	services = {
+		     640      - 	com.example.background
+	}
+
+	unmanaged processes = {
+		com.apple.xpc.launchd.unmanaged.sh.900 = {
+			active count = 1
+		}
+	}
+
+	endpoints = {
+	}
+
+	disabled services = {
+		"com.example.off" => disabled
+		"com.example.override" => enabled
+		"com.example.sync" => enabled
+	}
+
+	properties = gui | gui login
+}

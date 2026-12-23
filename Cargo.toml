@@ -3,7 +3,21 @@ name = "launchctl-tui"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+description = "A terminal UI for macOS launchd services"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
+futures = "0.3.34"
+nucleo-matcher = "0.3.1"
+plist = "1.11.0"
+ratatui = "0.30"
+rustix = { version = "1.1.7", features = ["process"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time", "process", "signal"] }
+
+[dev-dependencies]
+insta = "1.49.0"

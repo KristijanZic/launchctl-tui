@@ -1,0 +1,32 @@
+gui/501/com.example.hotkeys = {
+	active count = 1
+	path = /Users/me/Library/LaunchAgents/com.example.hotkeys.plist
+	type = LaunchAgent
+	state = running
+
+	program = /bin/sh
+	arguments = {
+		/bin/sh
+		-c
+		/bin/sleep 10 && exec /opt/example/bin/hotkeys --config = {
+	}
+
+	stdout path = /tmp/hotkeys.log
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	domain = gui/501 [100021]
+	minimum runtime = 10
+	runs = 3
+	pid = 812
+	immediate reason = speculative
+	last exit code = (never exited)
+
+	resource coalition = {
+		ID = 1111
+		state = active
+	}
+
+	properties = runatload | inferred program
+}

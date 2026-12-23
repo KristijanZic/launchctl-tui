@@ -1,0 +1,23 @@
+gui/501/application.com.example.App.1.2 = {
+	active count = 1
+	path = (submitted by runningboardd.459)
+	type = Submitted
+	state = running
+
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	domain = gui/501 [100021]
+	minimum runtime = 10
+	runs = 1
+	pid = 934
+	last exit code = (never exited)
+
+	resource coalition = {
+		ID = 1111
+		state = active
+	}
+
+	properties = runatload | inferred program
+}
