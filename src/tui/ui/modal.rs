@@ -217,7 +217,7 @@ fn draw_filters(frame: &mut Frame, area: Rect, filters: &Filters, app: &mut App)
     picker.draw(frame, area, app);
 }
 
-/// The keybinds, with room below them to explain the highlighted one.
+/// The keybindings, with room below them to explain the highlighted one.
 fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     let everything: Vec<usize> = (0..Help::entries().count()).collect();
     let color = if help.filter.is_some() {
@@ -228,7 +228,7 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     let everything = help_lines(&everything, color);
     let mut lines = help_lines(&help.found, color);
     if lines.is_empty() {
-        lines.push((None, Line::from("No such keybind").dark_gray()));
+        lines.push((None, Line::from("No such keybinding").dark_gray()));
     }
 
     // Set aside room for the longest explanation, so that nothing jumps
@@ -246,7 +246,7 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
         prompt(label, filter, help.typing, width)
     });
     let picker = Picker {
-        title: "Keybinds",
+        title: "Keybindings",
         color,
         footer,
         least: (widest, everything.len()),

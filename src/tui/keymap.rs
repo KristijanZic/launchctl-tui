@@ -73,7 +73,7 @@ impl Group {
 
 pub struct Binding {
     pub command: Command,
-    /// Empty for commands that only the menu and the keybinds popup offer.
+    /// Empty for commands that only the menu and the keybindings popup offer.
     keys: &'static [(KeyModifiers, KeyCode)],
     /// How the main key is written for the user.
     pub keys_text: &'static str,
@@ -404,7 +404,7 @@ pub const BINDINGS: &[Binding] = &[
         Command::Help,
         &[(NONE, KeyCode::Char('?'))],
         "?",
-        "show all keybinds",
+        "show all keybindings",
         Group::Other,
         Footer::Never,
     ),
@@ -418,7 +418,7 @@ pub const BINDINGS: &[Binding] = &[
     ),
 ];
 
-/// What the mouse does, for the list of keybinds.
+/// What the mouse does, for the list of keybindings.
 pub const MOUSE: [(&str, &str); 5] = [
     ("click", "select a service, pane, tab or choice"),
     ("click", "copy a value in the details"),
@@ -527,7 +527,7 @@ pub fn hints(pane: Pane) -> Vec<(&'static str, &'static str)> {
         Footer::In(only, name) if only == pane => Some((name, binding.keys_text)),
         _ => None,
     }));
-    hints.push(("Keybinds", keys_for(Command::Help)));
+    hints.push(("Keybindings", keys_for(Command::Help)));
     hints
 }
 

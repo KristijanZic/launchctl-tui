@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 80, 24).backend()"
 ---
-"╭─[1]─Servic╭─Keybinds─────────────────────────────────────────────╮───────────╮"
+"╭─[1]─Servic╭─Keybindings──────────────────────────────────────────╮───────────╮"
 "│   Label   │        ─── Act                                       │  PID Exit │"
 "│ ◌ com.exam│        reload the service after its plist changed    │    -    - ▐"
 "│ ◌ com.exam│                                                      │    -    - │"

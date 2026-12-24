@@ -120,7 +120,7 @@ impl Filters {
     const COUNT: usize = Filter::ALL.len() + Source::ALL.len();
 }
 
-/// Every keybind, then what the mouse does, narrowed down by a filter.
+/// Every keybinding, then what the mouse does, narrowed down by a filter.
 #[derive(Debug)]
 pub struct Help {
     /// Text to find in the descriptions, or after an `@` in the keys.
@@ -137,7 +137,7 @@ pub struct Help {
     pub wheeled: bool,
 }
 
-/// A line of the keybinds.
+/// A line of the keybindings.
 pub struct Entry {
     pub section: &'static str,
     pub keys: &'static str,

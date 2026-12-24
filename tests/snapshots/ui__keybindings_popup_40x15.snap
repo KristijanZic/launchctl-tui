@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 40, 15).backend()"
 ---
-"╭─Keybinds─────────────────────────────╮"
+"╭─Keybindings──────────────────────────╮"
 "│     l  go right, then down to the lo │"
 "│                                      ▐"
 "│        ─── Act                       │"

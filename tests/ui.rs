@@ -620,22 +620,22 @@ async fn help_lists_every_binding() {
     assert!(app.modal.is_none());
 }
 
-fn keybinds(app: &App) -> &Help {
+fn keybindings(app: &App) -> &Help {
     match &app.modal {
         Some(Modal::Help(help)) => help,
-        other => panic!("expected the keybinds, got {other:?}"),
+        other => panic!("expected the keybindings, got {other:?}"),
     }
 }
 
 /// The descriptions of what the filter lets through.
 fn found(app: &App) -> Vec<&'static str> {
     let entries: Vec<_> = Help::entries().collect();
-    let found = &keybinds(app).found;
+    let found = &keybindings(app).found;
     found.iter().map(|&index| entries[index].help).collect()
 }
 
 #[tokio::test]
-async fn keybinds_can_be_filtered_by_description() {
+async fn keybindings_can_be_filtered_by_description() {
     let mut app = app_on("com.example.hotkeys").await;
     press(&mut app, KeyCode::Char('?'));
     let before = draw(&mut app, 80, 24);
@@ -649,15 +649,15 @@ async fn keybinds_can_be_filtered_by_description() {
     assert_eq!(app.areas.modal, place, "the popup keeps its size");
     // Enter keeps the results, and only then runs one.
     assert!(press(&mut app, KeyCode::Enter).is_empty());
-    assert!(!keybinds(&app).typing);
+    assert!(!keybindings(&app).typing);
     press(&mut app, KeyCode::Enter);
     assert!(matches!(&app.modal, Some(Modal::Dialog(dialog)) if dialog.title.contains("Reload")));
 }
 
 #[tokio::test]
-async fn keybinds_can_be_filtered_by_key() {
+async fn keybindings_can_be_filtered_by_key() {
     let mut app = app(&[]).await;
-    let highlighted = |app: &App| keybinds(app).chosen();
+    let highlighted = |app: &App| keybindings(app).chosen();
     // Every key finds itself.
     for binding in BINDINGS.iter().filter(|b| !b.keys_text.is_empty()) {
         press(&mut app, KeyCode::Char('?'));
@@ -679,32 +679,32 @@ async fn keybinds_can_be_filtered_by_key() {
 }
 
 #[tokio::test]
-async fn escape_clears_the_keybind_filter_before_closing() {
+async fn escape_clears_the_keybinding_filter_before_closing() {
     let mut app = app(&[]).await;
     press(&mut app, KeyCode::Char('?'));
     let all = found(&app).len();
     type_text(&mut app, "/zzzz");
     assert!(found(&app).is_empty());
     let screen = draw(&mut app, 80, 24).backend().to_string();
-    assert!(screen.contains("No such keybind"));
+    assert!(screen.contains("No such keybinding"));
     // With nothing to move to or run, nothing happens.
     press(&mut app, KeyCode::Down);
     press(&mut app, KeyCode::Enter);
     assert!(press(&mut app, KeyCode::Enter).is_empty());
-    assert!(keybinds(&app).chosen().is_none());
+    assert!(keybindings(&app).chosen().is_none());
 
     // Typing can go on after keeping the results.
     press(&mut app, KeyCode::Char('/'));
     control(&mut app, 'u');
     assert_eq!(found(&app).len(), all);
     type_text(&mut app, "quit");
-    let quit = keybinds(&app).chosen();
+    let quit = keybindings(&app).chosen();
     assert_eq!(quit, Some(Command::Quit));
     press(&mut app, KeyCode::Enter);
     press(&mut app, KeyCode::Esc);
     // Everything is back, with the same line highlighted.
     assert_eq!(found(&app).len(), all);
-    assert_eq!(keybinds(&app).chosen(), quit);
+    assert_eq!(keybindings(&app).chosen(), quit);
     press(&mut app, KeyCode::Esc);
     assert!(app.modal.is_none());
 }
@@ -1093,7 +1093,7 @@ async fn titles_show_the_focused_pane_and_open_tabs() {
 }
 
 #[tokio::test]
-async fn the_footer_always_leads_to_the_keybinds() {
+async fn the_footer_always_leads_to_the_keybindings() {
     let mut app = app_on("com.example.hotkeys").await;
     let footer = |app: &mut App, width| {
         let terminal = draw(app, width, 24);
@@ -1104,14 +1104,14 @@ async fn the_footer_always_leads_to_the_keybinds() {
     press(&mut app, KeyCode::Char('3'));
     assert_eq!(
         footer(&mut app, 120),
-        "Move: j/k | Tabs: [/] | Search: / | Follow: F | Pager: o | Copy path: Y | Quit: q | Keybinds: ?"
+        "Move: j/k | Tabs: [/] | Search: / | Follow: F | Pager: o | Copy path: Y | Quit: q | Keybindings: ?"
     );
     for key in ['1', '2', '3'] {
         press(&mut app, KeyCode::Char(key));
-        for width in 25..130 {
+        for width in 27..130 {
             let footer = footer(&mut app, width);
             assert!(footer.starts_with("Move: j/k | "), "{footer}");
-            assert!(footer.ends_with(" | Keybinds: ?"), "{footer}");
+            assert!(footer.ends_with(" | Keybindings: ?"), "{footer}");
         }
     }
 }
@@ -1241,19 +1241,22 @@ async fn popups_that_scroll_have_a_scrollbar_too() {
 }
 
 #[tokio::test]
-async fn keybinds_popup() {
+async fn keybindings_popup() {
     let mut app = app(&[]).await;
     press(&mut app, KeyCode::Char('?'));
     insta::assert_snapshot!(draw(&mut app, 80, 24).backend());
     type_text(&mut app, &"j".repeat(17));
-    insta::assert_snapshot!("keybinds_popup_explains", draw(&mut app, 80, 24).backend());
-    insta::assert_snapshot!("keybinds_popup_40x15", draw(&mut app, 40, 15).backend());
+    insta::assert_snapshot!(
+        "keybindings_popup_explains",
+        draw(&mut app, 80, 24).backend()
+    );
+    insta::assert_snapshot!("keybindings_popup_40x15", draw(&mut app, 40, 15).backend());
 }
 
 #[tokio::test]
 async fn popup_titles_have_the_color_of_their_border() {
     for (key, title, color) in [
-        ('?', "Keybinds", Color::Green),
+        ('?', "Keybindings", Color::Green),
         ('f', "Filter", Color::Green),
         ('\n', "com.example.hotkeys", Color::Green),
         ('x', "Stop com.example.hotkeys?", Color::Green),
@@ -1274,7 +1277,7 @@ async fn popup_titles_have_the_color_of_their_border() {
 }
 
 #[tokio::test]
-async fn keybinds_can_be_highlighted_and_explained() {
+async fn keybindings_can_be_highlighted_and_explained() {
     let mut app = app_on("com.example.hotkeys").await;
     press(&mut app, KeyCode::Char('?'));
     let list = {
@@ -1323,7 +1326,7 @@ async fn keybinds_can_be_highlighted_and_explained() {
 }
 
 #[tokio::test]
-async fn enter_runs_the_highlighted_keybind() {
+async fn enter_runs_the_highlighted_keybinding() {
     let open_on = async |command: Command| {
         let mut app = app_on("com.example.hotkeys").await;
         press(&mut app, KeyCode::Char('?'));
@@ -1349,7 +1352,7 @@ async fn enter_runs_the_highlighted_keybind() {
 }
 
 #[tokio::test]
-async fn the_mouse_reads_keybinds_without_running_them() {
+async fn the_mouse_reads_keybindings_without_running_them() {
     let mut app = app_on("com.example.hotkeys").await;
     press(&mut app, KeyCode::Char('?'));
     draw(&mut app, 100, 40);

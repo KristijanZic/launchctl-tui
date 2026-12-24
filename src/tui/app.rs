@@ -147,7 +147,7 @@ pub struct Areas {
     pub log_tabs: Vec<Rect>,
     pub log_text: Rect,
     pub modal: Rect,
-    /// The explanation under the keybinds.
+    /// The explanation under the keybindings.
     pub about: Rect,
     /// Things to pick in the modal, by index.
     pub entries: Vec<(Rect, usize)>,
