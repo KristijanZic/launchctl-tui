@@ -108,6 +108,8 @@ pub struct Areas {
     pub list: Rect,
     /// The list's rows, without its border and header.
     pub rows: Rect,
+    /// Index of the first row drawn there.
+    pub first_row: usize,
     pub details: Rect,
     pub details_tabs: Vec<Rect>,
     /// Values that can be copied by clicking them.
@@ -137,6 +139,9 @@ pub struct App {
     /// States to list. Empty means all of them.
     pub filters: Vec<Filter>,
     pub areas: Areas,
+    /// Bring the selected row into view on the next draw. Off after using the
+    /// wheel, which may leave the selection out of sight.
+    pub reveal: bool,
     pub details: Option<(ServiceId, Result<Inspection, String>)>,
     /// Show the plist's text instead of the summary.
     pub show_plist: bool,
@@ -175,6 +180,7 @@ impl App {
                 .filter(|source| cli.all || !source.hidden_by_default())
                 .collect(),
             areas: Areas::default(),
+            reveal: true,
             filters: cli.filter.clone(),
             details: None,
             show_plist: false,
@@ -292,10 +298,13 @@ impl App {
             || self.warnings != snapshot.warnings;
         if changed {
             let selected = self.selected_id();
+            // Rows may move, but don't undo the user's scrolling.
+            let reveal = self.reveal || self.cursor_in_view();
             self.services = snapshot.services;
             self.warnings = snapshot.warnings;
             self.loaded = true;
             self.rebuild(selected);
+            self.reveal = reveal;
             // A menu for a service that is gone must not act on another one.
             if let Some(Modal::Menu(menu)) = &self.modal
                 && self.selected_id().as_ref() != Some(&menu.id)
@@ -446,7 +455,13 @@ impl App {
         height.saturating_sub(1).max(1) as isize
     }
 
+    /// Whether the selected row was on screen at the last draw.
+    pub fn cursor_in_view(&self) -> bool {
+        (self.offset..self.offset + self.list_height).contains(&self.cursor)
+    }
+
     fn scroll(&mut self, by: isize) {
+        self.reveal |= self.focus == Pane::List;
         self.scroll_pane(self.focus, by);
     }
 
@@ -692,8 +707,17 @@ impl App {
         self.dirty = true;
         if let Some(modal) = &mut self.modal {
             modal.step(wheel);
-        } else if let Some(pane) = self.pane_at(at) {
-            self.scroll_pane(pane, wheel);
+        } else {
+            match self.pane_at(at) {
+                // Unlike the keys, the wheel leaves the selection alone.
+                Some(Pane::List) => {
+                    let last = self.rows.len().saturating_sub(self.list_height);
+                    self.offset = self.offset.saturating_add_signed(wheel).min(last);
+                    self.reveal = false;
+                }
+                Some(pane) => self.scroll_pane(pane, wheel),
+                None => {}
+            }
         }
         None
     }
@@ -712,7 +736,7 @@ impl App {
         self.focus = self.pane_at(at)?;
         let hit = |areas: &[Rect]| areas.iter().position(|area| area.contains(at));
         if self.areas.rows.contains(at) {
-            let index = self.offset + usize::from(at.y - self.areas.rows.y);
+            let index = self.areas.first_row + usize::from(at.y - self.areas.rows.y);
             if index < self.rows.len() {
                 self.cursor = index;
             }
@@ -873,6 +897,7 @@ impl App {
         scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
         self.rows = scored.into_iter().map(|(_, row)| row).collect();
 
+        self.reveal = true;
         let last = self.rows.len().saturating_sub(1);
         self.cursor = match selected {
             None => 0,

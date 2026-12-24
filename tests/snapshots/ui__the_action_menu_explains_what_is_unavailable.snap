@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 100, 24).backend()"
 ---
-"╭[1] Services 16/16 ─────────────────────────────╮╭[2] Details │ Plist ────────────────────────────╮"
+"╭─[1]─Services 16/16─────────────────────────────╮╭─[2]─Details - Plist────────────────────────────╮"
 "│  Label                     Dom         PID Exit││Target      gui/501/com.example.hotkeys         │"
 "│● application.com.example.… gui         934    -││State       ● running                           │"
 "│○ com.apple.example.agent   gui           -    -││PID         812                                 │"
@@ -14,7 +14,7 @@ expression: "draw(&mut app, 100, 24).backend()"
 "│● com.example.daemon        sy│ X Kill                             │                              │"
 "│● com.example.hotkeys       gu│ r Restart                          │h                             │"
 "│○ com.example.jetsam        gu│ b Load       it is already loaded  │──────────────────────────────╯"
-"│✗ com.example.killed        gu│ B Unload                           │ unified ────────── following ╮"
+"│✗ com.example.killed        gu│ B Unload                           │- unified───────────following─╮"
 "│◌ com.example.off           gu│   Reload                           │                              │"
 "│◌ com.example.override      gu│ E Enable     it is already enabled │                              │"
 "│◌ com.example.plist-disabl… gu│ D Disable                          │                              │"

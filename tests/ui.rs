@@ -22,7 +22,7 @@ use launchctl_tui::{
         ui,
     },
 };
-use ratatui::{Terminal, backend::TestBackend, layout::Rect};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect, style::Color};
 
 /// The fixture services, with paths that don't depend on this checkout.
 async fn portable_snapshot() -> Snapshot {
@@ -728,7 +728,7 @@ async fn clicking_selects_rows_tabs_and_panes() {
 
     // The wheel scrolls what's under it, not what's focused.
     mouse(&mut app, MouseEventKind::ScrollDown, rows.x, rows.y);
-    assert_eq!(app.cursor, 6);
+    assert_eq!(app.cursor, 3);
     assert_eq!(app.focus, Pane::Details);
 }
 
@@ -743,10 +743,10 @@ async fn tabs_are_where_they_are_drawn() {
             .collect()
     };
     let details: Vec<_> = app.areas.details_tabs.iter().map(text).collect();
-    assert_eq!(details, [" Details ", " Plist "]);
+    assert_eq!(details, ["Details", "Plist"]);
     assert!(!app.areas.log_tabs.is_empty());
     for (area, (name, _)) in app.areas.log_tabs.iter().zip(&app.logs.sources) {
-        assert_eq!(text(area), format!(" {name} "));
+        assert_eq!(text(area), *name);
     }
 }
 
@@ -910,4 +910,94 @@ async fn numbers_switch_panes_and_brackets_switch_tabs() {
     type_text(&mut app, "/2]");
     assert_eq!(app.query, "2]");
     assert_eq!(app.focus, Pane::List);
+}
+
+#[tokio::test]
+async fn the_wheel_scrolls_the_list_without_selecting() {
+    // Seven of the sixteen rows fit.
+    let mut app = app(&["--all"]).await;
+    let show = |app: &mut App| {
+        draw(app, 120, 11);
+        app.offset
+    };
+    assert_eq!(show(&mut app), 0);
+    let rows = app.areas.rows;
+    assert_eq!(rows.height, 7);
+    let before = selected(&app).to_owned();
+
+    let effects = mouse(&mut app, MouseEventKind::ScrollDown, rows.x, rows.y);
+    assert!(effects.is_empty(), "nothing new to load");
+    assert_eq!(show(&mut app), 3);
+    for _ in 0..10 {
+        mouse(&mut app, MouseEventKind::ScrollDown, rows.x, rows.y);
+    }
+    assert_eq!(show(&mut app), 9, "stops at the last row");
+    assert_eq!(selected(&app), before);
+
+    // Redrawing, resizing and a refresh that changes things leave it there.
+    assert_eq!(show(&mut app), 9);
+    app.update(Msg::Resize);
+    let mut next = portable_snapshot().await;
+    next.services[15].disabled = true;
+    app.update(Msg::Snapshot(next));
+    assert_eq!(show(&mut app), 9);
+    assert_eq!(selected(&app), before);
+
+    // A click selects the row that is under the pointer.
+    click(
+        &mut app,
+        Rect {
+            y: rows.y + 2,
+            ..rows
+        },
+    );
+    assert_eq!(app.cursor, 11);
+    assert_eq!(show(&mut app), 9);
+
+    // Moving with the keys brings the selection back into view.
+    for _ in 0..10 {
+        mouse(&mut app, MouseEventKind::ScrollUp, rows.x, rows.y);
+    }
+    assert_eq!(show(&mut app), 0);
+    press(&mut app, KeyCode::Char('1'));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.cursor, 12);
+    assert_eq!(show(&mut app), 6);
+}
+
+#[tokio::test]
+async fn titles_show_the_focused_pane_and_open_tabs() {
+    let mut app = app_on("com.example.hotkeys").await;
+    for (key, focus) in [('1', Pane::List), ('2', Pane::Details), ('3', Pane::Logs)] {
+        press(&mut app, KeyCode::Char(key));
+        let terminal = draw(&mut app, 120, 24);
+        let buffer = terminal.backend().buffer();
+        let panes = [
+            (Pane::List, app.areas.list),
+            (Pane::Details, app.areas.details),
+            (Pane::Logs, app.areas.logs),
+        ];
+        for (number, (pane, area)) in panes.into_iter().enumerate() {
+            let color = if pane == focus {
+                Color::Cyan
+            } else {
+                Color::DarkGray
+            };
+            // The corner, the number and the border around it all match.
+            for (x, symbol) in ["╭", "─", "[", &(number + 1).to_string(), "]", "─"]
+                .into_iter()
+                .enumerate()
+            {
+                let cell = &buffer[(area.x + x as u16, area.y)];
+                assert_eq!((cell.symbol(), cell.fg), (symbol, color));
+            }
+        }
+        // Open tabs don't depend on the focus.
+        let services = (app.areas.list.x + 6, app.areas.list.y);
+        assert_eq!(buffer[services].fg, Color::Cyan);
+        for tabs in [&app.areas.details_tabs, &app.areas.log_tabs] {
+            assert_eq!(buffer[(tabs[0].x, tabs[0].y)].fg, Color::Cyan);
+            assert_eq!(buffer[(tabs[1].x, tabs[1].y)].fg, Color::DarkGray);
+        }
+    }
 }

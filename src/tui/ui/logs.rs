@@ -27,19 +27,20 @@ const MAX_ROWS: usize = 20;
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let focused = app.focus == Pane::Logs;
     let logs = &mut app.logs;
-    let mut title = vec!["[3] Logs:".into()];
+    let mut title = vec!["Logs: ".into()];
     title.extend(tabs(
         logs.sources.iter().map(|(name, _)| *name),
         logs.choice,
     ));
     app.areas.logs = area;
-    app.areas.log_tabs = tab_areas(area, 9, logs.sources.iter().map(|(name, _)| *name));
+    app.areas.log_tabs = tab_areas(area, 6, logs.sources.iter().map(|(name, _)| *name));
     let status = if logs.follow {
-        " following "
+        "following─"
     } else {
-        " paused "
+        "paused─"
     };
-    let block = pane(title, focused).title_top(Line::from(status).dark_gray().right_aligned());
+    let block =
+        pane(3, vec![title], focused).title_top(Line::from(status).dark_gray().right_aligned());
     let inner = block.inner(area);
     frame.render_widget(block, area);
     logs.height = usize::from(inner.height).max(1);

@@ -50,7 +50,8 @@ Run it as yourself, not with `sudo`: root can't see your own agents.
 | `y`, `Y` | copy the path of the plist, of the log |
 
 The mouse works too: click to select, click a value in the details to copy it,
-and drag over the log to copy text. To use your terminal's own selection, hold
+and drag over the log to copy text. The wheel scrolls without changing the
+selected service. To use your terminal's own selection, hold
 the key it uses to bypass mouse reporting (Option in iTerm2, Fn in Terminal,
 Shift in most others).
 

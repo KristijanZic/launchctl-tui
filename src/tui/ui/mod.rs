@@ -87,16 +87,26 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     frame.render_widget(Line::from(spans), area);
 }
 
-/// Tab-like names, with the current one standing out.
+/// Marks the focused pane, and the open tab of every pane.
+const ACTIVE: Color = Color::Cyan;
+const BETWEEN_TABS: &str = " - ";
+/// Cells of a pane's title before its own text: `─[1]─`.
+const NUMBER_WIDTH: u16 = 5;
+
+/// The name of an open tab.
+fn active(name: &str) -> Span<'_> {
+    name.fg(ACTIVE).bold()
+}
+
+/// The names of a pane's tabs, with the open one standing out.
 fn tabs<'a>(names: impl IntoIterator<Item = &'a str>, current: usize) -> Vec<Span<'a>> {
     let mut spans = Vec::new();
     for (index, name) in names.into_iter().enumerate() {
         if index > 0 {
-            spans.push("│".dark_gray());
+            spans.push(BETWEEN_TABS.dark_gray());
         }
-        let name = Span::from(format!(" {name} "));
         spans.push(if index == current {
-            name.bold()
+            active(name)
         } else {
             name.dark_gray()
         });
@@ -104,30 +114,34 @@ fn tabs<'a>(names: impl IntoIterator<Item = &'a str>, current: usize) -> Vec<Spa
     spans
 }
 
-/// Where [`tabs`] puts each name, when `before` cells of title precede them.
+/// Where [`tabs`] puts each name, when `before` cells of the pane's own title
+/// precede them.
 fn tab_areas<'a>(pane: Rect, before: u16, names: impl IntoIterator<Item = &'a str>) -> Vec<Rect> {
-    let mut x = pane.x + 1 + before;
+    let mut x = pane.x + 1 + NUMBER_WIDTH + before;
     names
         .into_iter()
         .map(|name| {
-            let width = name.len() as u16 + 2;
+            let width = name.len() as u16;
             let area = Rect::new(x, pane.y, width, 1).intersection(pane);
-            x += width + 1;
+            x += width + BETWEEN_TABS.len() as u16;
             area
         })
         .collect()
 }
 
-fn pane<'a>(title: impl Into<Line<'a>>, focused: bool) -> Block<'a> {
-    let border = if focused {
-        Style::new().fg(Color::Cyan)
-    } else {
-        Style::new().fg(Color::DarkGray)
-    };
+/// A numbered pane, with the border running between the parts of its title:
+/// `╭─[1]─Services 13/16─failed───╮`.
+fn pane(number: u8, parts: Vec<Vec<Span<'_>>>, focused: bool) -> Block<'_> {
+    let border = Style::new().fg(if focused { ACTIVE } else { Color::DarkGray });
+    let mut title = vec![Span::styled(format!("─[{number}]"), border)];
+    for part in parts {
+        title.push(Span::styled("─", border));
+        title.extend(part);
+    }
     Block::bordered()
         .border_type(BorderType::Rounded)
         .border_style(border)
-        .title(title.into().style(Style::reset()))
+        .title(Line::from(title).style(Style::reset()))
 }
 
 /// A distinct glyph per state, so colour is never the only cue.
