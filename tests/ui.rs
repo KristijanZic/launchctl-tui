@@ -1001,3 +1001,27 @@ async fn titles_show_the_focused_pane_and_open_tabs() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_footer_always_leads_to_the_keybinds() {
+    let mut app = app_on("com.example.hotkeys").await;
+    let footer = |app: &mut App, width| {
+        let terminal = draw(app, width, 24);
+        let buffer = terminal.backend().buffer();
+        let line: String = (0..width).map(|x| buffer[(x, 23)].symbol()).collect();
+        line.trim().to_owned()
+    };
+    press(&mut app, KeyCode::Char('3'));
+    assert_eq!(
+        footer(&mut app, 120),
+        "Move: j/k | Tabs: [/] | Follow: F | Pager: o | Copy path: Y | Commands: ^P | Quit: q | Keybinds: ?"
+    );
+    for key in ['1', '2', '3'] {
+        press(&mut app, KeyCode::Char(key));
+        for width in 25..130 {
+            let footer = footer(&mut app, width);
+            assert!(footer.starts_with("Move: j/k | "), "{footer}");
+            assert!(footer.ends_with(" | Keybinds: ?"), "{footer}");
+        }
+    }
+}

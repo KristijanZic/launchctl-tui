@@ -231,7 +231,7 @@ pub const BINDINGS: &[Binding] = &[
         "Enter",
         "choose an action for this service",
         Group::Act,
-        Footer::In(Pane::List, "actions"),
+        Footer::In(Pane::List, "Actions"),
     ),
     binding(
         Command::Act(Action::Start),
@@ -311,7 +311,7 @@ pub const BINDINGS: &[Binding] = &[
         "e",
         "edit the plist",
         Group::Act,
-        Footer::In(Pane::Details, "edit"),
+        Footer::In(Pane::Details, "Edit"),
     ),
     binding(
         Command::Search,
@@ -319,7 +319,7 @@ pub const BINDINGS: &[Binding] = &[
         "/",
         "search by label",
         Group::Find,
-        Footer::In(Pane::List, "search"),
+        Footer::In(Pane::List, "Search"),
     ),
     binding(
         Command::Filters,
@@ -327,7 +327,7 @@ pub const BINDINGS: &[Binding] = &[
         "f",
         "filter by state and source",
         Group::Find,
-        Footer::In(Pane::List, "filter"),
+        Footer::In(Pane::List, "Filter"),
     ),
     binding(
         Command::ToggleHidden,
@@ -367,7 +367,7 @@ pub const BINDINGS: &[Binding] = &[
         "F",
         "follow or pause the log",
         Group::View,
-        Footer::In(Pane::Logs, "follow"),
+        Footer::In(Pane::Logs, "Follow"),
     ),
     binding(
         Command::OpenLog,
@@ -375,7 +375,7 @@ pub const BINDINGS: &[Binding] = &[
         "o",
         "open the log in $PAGER",
         Group::View,
-        Footer::In(Pane::Logs, "pager"),
+        Footer::In(Pane::Logs, "Pager"),
     ),
     binding(
         Command::CopyPlistPath,
@@ -383,7 +383,7 @@ pub const BINDINGS: &[Binding] = &[
         "y",
         "copy the plist path",
         Group::Other,
-        Footer::In(Pane::Details, "copy path"),
+        Footer::In(Pane::Details, "Copy path"),
     ),
     binding(
         Command::CopyLogPath,
@@ -391,7 +391,7 @@ pub const BINDINGS: &[Binding] = &[
         "Y",
         "copy the log path",
         Group::Other,
-        Footer::In(Pane::Logs, "copy path"),
+        Footer::In(Pane::Logs, "Copy path"),
     ),
     binding(
         Command::Refresh,
@@ -407,7 +407,7 @@ pub const BINDINGS: &[Binding] = &[
         "^P",
         "find any command",
         Group::Other,
-        Footer::Always("commands"),
+        Footer::Always("Commands"),
     ),
     binding(
         Command::Help,
@@ -423,23 +423,24 @@ pub const BINDINGS: &[Binding] = &[
         "q",
         "quit",
         Group::Other,
-        Footer::Always("quit"),
+        Footer::Always("Quit"),
     ),
 ];
 
-/// Footer hints for a pane: `(keys, words)`.
+/// Footer hints for a pane: `(name, keys)`, most useful first. The last one
+/// leads to all the others.
 pub fn hints(pane: Pane) -> Vec<(&'static str, &'static str)> {
-    // One hint for a pair of bindings, then the way to all the others, which
-    // must survive on a narrow screen.
-    let mut hints = vec![("j/k", "move"), (keys_for(Command::Help), "help")];
+    // One hint for a pair of bindings.
+    let mut hints = vec![("Move", "j/k")];
     if pane != Pane::List {
-        hints.push(("[/]", "tabs"));
+        hints.push(("Tabs", "[/]"));
     }
     hints.extend(BINDINGS.iter().filter_map(|binding| match binding.footer {
-        Footer::Always(hint) => Some((binding.keys_text, hint)),
-        Footer::In(only, hint) if only == pane => Some((binding.keys_text, hint)),
+        Footer::Always(name) => Some((name, binding.keys_text)),
+        Footer::In(only, name) if only == pane => Some((name, binding.keys_text)),
         _ => None,
     }));
+    hints.push(("Keybinds", keys_for(Command::Help)));
     hints
 }
 

@@ -33,11 +33,11 @@ impl Modal {
     /// Keys to show in the footer.
     pub fn hints(&self) -> Vec<(&'static str, &'static str)> {
         match self {
-            Self::Menu(_) => vec![("j/k", "move"), ("Enter", "run"), ("Esc", "close")],
-            Self::Dialog(_) => vec![("Enter", "first choice")],
-            Self::Palette(_) => vec![("↑/↓", "move"), ("Enter", "run"), ("Esc", "close")],
-            Self::Filters(_) => vec![("j/k", "move"), ("Space", "toggle"), ("Esc", "close")],
-            Self::Help(_) => vec![("j/k", "scroll"), ("Esc", "close")],
+            Self::Menu(_) => vec![("Move", "j/k"), ("Run", "Enter"), ("Close", "Esc")],
+            Self::Dialog(_) => vec![("First choice", "Enter")],
+            Self::Palette(_) => vec![("Move", "↑/↓"), ("Run", "Enter"), ("Close", "Esc")],
+            Self::Filters(_) => vec![("Move", "j/k"), ("Toggle", "Space"), ("Close", "Esc")],
+            Self::Help(_) => vec![("Scroll", "j/k"), ("Close", "Esc")],
         }
     }
 

@@ -13,6 +13,8 @@ use ratatui::{
     widgets::{Block, BorderType},
 };
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::launchd::model::State;
 
 use super::{
@@ -63,26 +65,28 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
         let text = format!(" Incomplete: {warning}{more}");
         return frame.render_widget(Line::from(text).yellow(), area);
     }
-    let mut spans = Vec::new();
-    let mut width = 0;
-    let hints: Vec<(&str, &str)> = if let Some(modal) = &app.modal {
+    let mut hints = if let Some(modal) = &app.modal {
         modal.hints()
     } else if app.searching {
-        vec![("Enter", "keep results"), ("Esc", "clear"), ("^U", "erase")]
+        vec![("Keep results", "Enter"), ("Erase", "^U"), ("Clear", "Esc")]
     } else {
         keymap::hints(app.focus)
     };
-    for (keys, help) in hints {
-        // Drop hints that don't fit rather than cutting one in half.
-        let hint = [
-            Span::from(format!(" {keys}")).cyan().bold(),
-            Span::from(format!(" {help} ")),
-        ];
-        width += hint.iter().map(Span::width).sum::<usize>();
-        if width > area.width.into() {
-            break;
+    // Drop whole hints until the rest fit, but keep the last, the way out.
+    let width = |hints: &[(&str, &str)]| -> usize {
+        let hint = |(name, keys): &(&str, &str)| name.width() + 2 + keys.width();
+        1 + hints.iter().map(hint).sum::<usize>() + hints.len().saturating_sub(1) * 3
+    };
+    while hints.len() > 1 && width(&hints) > area.width.into() {
+        hints.remove(hints.len() - 2);
+    }
+    let mut spans = vec![Span::from(" ")];
+    for (index, (name, keys)) in hints.into_iter().enumerate() {
+        if index > 0 {
+            spans.push(" | ".dark_gray());
         }
-        spans.extend(hint);
+        spans.push(format!("{name}: ").into());
+        spans.push(keys.fg(ACTIVE).bold());
     }
     frame.render_widget(Line::from(spans), area);
 }
