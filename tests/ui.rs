@@ -1378,3 +1378,36 @@ async fn the_mouse_reads_keybinds_without_running_them() {
     press(&mut app, KeyCode::Char('j'));
     assert_eq!(cursor(&app), start + 1);
 }
+
+#[tokio::test]
+async fn the_highlight_in_popups_spans_the_whole_row() {
+    use ratatui::style::Modifier;
+    for (key, downs) in [('?', 0), ('?', 16), ('f', 0), ('\n', 1)] {
+        let mut app = app_on("com.example.hotkeys").await;
+        press(
+            &mut app,
+            match key {
+                '\n' => KeyCode::Enter,
+                key => KeyCode::Char(key),
+            },
+        );
+        for _ in 0..downs {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        for width in [100, 40] {
+            let terminal = draw(&mut app, width, 40);
+            let buffer = terminal.backend().buffer();
+            let area = app.areas.modal;
+            let reversed = |x, y| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
+            let rows: Vec<_> = (area.top()..area.bottom())
+                .filter(|&y| reversed(area.x + 2, y))
+                .collect();
+            assert_eq!(rows.len(), 1, "{key:?}");
+            // Up to the padding inside the border, and no further.
+            for x in area.left()..area.right() {
+                let inside = x >= area.left() + 2 && x < area.right() - 2;
+                assert_eq!(reversed(x, rows[0]), inside, "{key:?} at {x}");
+            }
+        }
+    }
+}

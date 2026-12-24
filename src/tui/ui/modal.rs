@@ -91,6 +91,10 @@ impl Picker<'_> {
         for (row, (index, line)) in self.lines.into_iter().skip(skip).take(room).enumerate() {
             picks.extend(index.map(|index| (row, index)));
             lines.push(if index.is_some() && index == self.cursor {
+                // All the way across, however short the text is.
+                let rest = " ".repeat(widest.saturating_sub(line.width()));
+                let mut line = line;
+                line.push_span(rest);
                 line.reversed()
             } else {
                 line
