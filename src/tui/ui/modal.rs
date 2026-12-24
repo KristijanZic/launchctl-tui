@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::{ACTIVE, draw_thumb, wrap::wrap};
+use super::{ACTIVE, active, draw_thumb, wrap::wrap};
 
 /// Widest text inside a box.
 const TEXT: u16 = 68;
@@ -207,7 +207,9 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
         if !lines.is_empty() {
             lines.push((None, Line::default()));
         }
-        lines.push((None, Line::from(title).bold()));
+        // In the column of the descriptions, past the keys.
+        let line = format!("{:<6} ─── ", "").fg(ACTIVE);
+        lines.push((None, Line::from(vec![line, active(title)])));
         for (keys, text) in entries {
             let line = Line::from(vec![format!("{keys:<6} ").cyan(), text.into()]);
             lines.push((None, line));

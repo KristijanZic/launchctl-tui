@@ -576,9 +576,26 @@ async fn layouts_at_the_supported_sizes() {
 async fn help_lists_every_binding() {
     let mut app = app(&[]).await;
     press(&mut app, KeyCode::Char('?'));
-    let screen = draw(&mut app, 100, 70).backend().to_string();
+    let terminal = draw(&mut app, 100, 70);
+    let buffer = terminal.backend().buffer().clone();
+    let screen = terminal.backend().to_string();
     for binding in BINDINGS {
         assert!(screen.contains(binding.help), "{} is missing", binding.help);
+    }
+    // Headings line up with the descriptions.
+    let column = |text: &str| {
+        let line = screen.lines().find(|line| line.contains(text)).unwrap();
+        line.chars().count() - line[line.find(text).unwrap()..].chars().count()
+    };
+    for heading in ["Move", "Act", "Find", "View", "Other", "Mouse"] {
+        let heading = format!("─── {heading}");
+        let x = column(&heading);
+        assert_eq!(x, column("move down"), "{heading}");
+        // In the colour of the border. Each line starts with a quote.
+        let y = screen.lines().position(|line| line.contains(&heading));
+        for at in [x - 1, x + 3] {
+            assert_eq!(buffer[(at as u16, y.unwrap() as u16)].fg, Color::Cyan);
+        }
     }
     // On a small screen, scrolling reaches the end and no further.
     draw(&mut app, 80, 24);
