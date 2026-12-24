@@ -1654,6 +1654,39 @@ async fn search_boxes_fit_any_size() {
 }
 
 #[tokio::test]
+async fn typed_text_has_the_usual_color() {
+    // In the services, the logs and the keybindings.
+    for (keys, label) in [
+        ("/hot", "Search: "),
+        ("3/hot", "Search: "),
+        ("?/hot", "Filter ('@' for keybindings): "),
+    ] {
+        let mut app = app_on_hotkeys().await;
+        press(&mut app, KeyCode::Esc);
+        type_text(&mut app, keys);
+        for typing in [true, false] {
+            let terminal = draw(&mut app, 120, 40);
+            let buffer = terminal.backend().buffer();
+            let input = format!("{label}hot");
+            let (x, y) = (0..40)
+                .find_map(|y| {
+                    let row: String = (0..120).map(|x| buffer[(x, y)].symbol()).collect();
+                    let start = row.find(&input)?;
+                    Some((row[..start].chars().count() as u16, y))
+                })
+                .expect("the input is in view");
+            let text = x + label.len() as u16;
+            assert!((x..text - 1).all(|x| buffer[(x, y)].fg == Color::Cyan));
+            // With the caret, if there is one.
+            assert!((text..text + 4).all(|x| buffer[(x, y)].fg == Color::Reset));
+            if typing {
+                press(&mut app, KeyCode::Enter);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn searching_a_full_log_is_quick() {
     let (mut app, _) = app_on_log(0..MAX_LINES).await;
     type_text(&mut app, "/");

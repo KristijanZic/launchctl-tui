@@ -185,12 +185,13 @@ fn draw_separator(frame: &mut Frame, area: Rect, y: u16, style: Style) {
 }
 
 /// The text of a search box. Its end stays in view, where the typing happens.
+/// Only the label is coloured.
 fn prompt(label: &'static str, text: &str, typing: bool, width: usize) -> Line<'static> {
     let room = width.saturating_sub(label.len() + 1);
     let skip = text.chars().count().saturating_sub(room);
     let text: String = text.chars().skip(skip).collect();
     let caret = if typing { "▏" } else { "" };
-    Line::from(format!("{label}{text}{caret}")).fg(SEARCHING)
+    Line::from(vec![label.fg(SEARCHING), format!("{text}{caret}").into()])
 }
 
 /// Draw a scrollbar's thumb over the piece of border next to what scrolls.
