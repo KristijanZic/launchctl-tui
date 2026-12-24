@@ -15,14 +15,34 @@ remembering `launchctl` syntax. Inspired by
 
 You need a Mac; the Nix package is for Apple silicon.
 
-Try it with Nix, without installing it:
+If you don't have Nix, install
+[Determinate Nix](https://docs.determinate.systems/getting-started/individuals/)
+first: download and open its
+[macOS package](https://install.determinate.systems/determinate-pkg/stable/Universal),
+then open a new terminal.
+
+Install launchctl-tui:
+
+```sh
+nix profile add 'https://github.com/KristijanZic/launchctl-tui/archive/master.tar.gz#launchctl-tui'
+```
+
+Later, to upgrade or remove it:
+
+```sh
+nix profile upgrade --refresh launchctl-tui
+nix profile remove launchctl-tui
+```
+
+Or try it without installing it:
 
 ```sh
 nix run https://github.com/KristijanZic/launchctl-tui/archive/master.tar.gz
 ```
 
-To install it with home-manager or nix-darwin, add it to the inputs of your
-flake:
+### With home-manager or nix-darwin
+
+Add it to the inputs of your flake:
 
 ```nix
 inputs.launchctl-tui.url = "https://github.com/KristijanZic/launchctl-tui/archive/master.tar.gz";
@@ -48,7 +68,9 @@ to be passed to your modules with `extraSpecialArgs` or `specialArgs`:
 If home-manager uses `useGlobalPkgs`, set the overlay in your nix-darwin
 configuration instead.
 
-From a copy of the source, with Cargo:
+### With Cargo
+
+From a copy of the source:
 
 ```sh
 cargo install --path .

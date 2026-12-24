@@ -93,7 +93,7 @@
 
         # Build the actual crate itself, reusing the dependency
         # artifacts from above.
-        rust-crate = craneLib.buildPackage (
+        launchctl-tui = craneLib.buildPackage (
           commonArgs
           // {
             inherit cargoArtifacts;
@@ -114,10 +114,10 @@
       {
         checks = {
           # Build the crate as part of `nix flake check` for convenience
-          inherit rust-crate;
+          inherit launchctl-tui;
 
           # Add clippy and fmt checks that automatically use the fenix toolchain
-          rust-crate-clippy = craneLib.cargoClippy (
+          launchctl-tui-clippy = craneLib.cargoClippy (
             commonArgs
             // {
               inherit cargoArtifacts;
@@ -125,21 +125,21 @@
             }
           );
 
-          rust-crate-fmt = craneLib.cargoFmt {
+          launchctl-tui-fmt = craneLib.cargoFmt {
             inherit src;
           };
         };
 
         packages = {
-          default = rust-crate;
-          inherit rust-crate;
+          default = launchctl-tui;
+          inherit launchctl-tui;
         };
 
         devShells.default = craneLib.devShell {
           # Inherit inputs from checks.
           # checks = self.checks.${system};
 
-          inputsFrom = [ rust-crate ];
+          inputsFrom = [ launchctl-tui ];
 
           # This is so that rust_analyzer in zed works:
           # RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
