@@ -2,12 +2,18 @@
 //! `launchctl`, so no test can touch a real service.
 #![allow(dead_code)]
 
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use launchctl_tui::launchd::{
     backend::Launchd,
     discovery::Root,
-    launchctl::{LaunchctlError, Runner},
+    launchctl::{ChangeError, Invocation, LaunchctlError, Runner},
     model::{Domain, JobKind, Service, Snapshot, Source},
 };
 
@@ -38,7 +44,15 @@ pub fn roots() -> Vec<Root> {
 pub struct Fake {
     /// A target that fails, as `gui/501` does when nobody is logged in.
     pub broken: Option<&'static str>,
-    pub calls: std::sync::Arc<Mutex<Vec<String>>>,
+    pub calls: Arc<Mutex<Vec<String>>>,
+    /// Every command that would have changed something, exactly as typed.
+    pub changes: Arc<Mutex<Vec<String>>>,
+    /// `sudo` has no cached password.
+    pub password: bool,
+    /// Commands containing the first text fail with the second.
+    pub refuses: Option<(&'static str, &'static str)>,
+    /// How many more times an unloaded job still shows up.
+    pub lingers: AtomicUsize,
 }
 
 macro_rules! fixture {
@@ -47,7 +61,31 @@ macro_rules! fixture {
     };
 }
 
+impl Fake {
+    fn unloaded(&self, target: &str) -> bool {
+        self.lingers.load(Ordering::SeqCst) == 0
+            && self
+                .changes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.ends_with(&format!("bootout {target}")))
+    }
+}
+
 impl Runner for Fake {
+    async fn change(&self, command: &Invocation, may_prompt: bool) -> Result<(), ChangeError> {
+        if command.root && self.password && !may_prompt {
+            return Err(ChangeError::NeedsPassword);
+        }
+        let text = command.to_string();
+        self.changes.lock().unwrap().push(text.clone());
+        match self.refuses {
+            Some((what, why)) if text.contains(what) => Err(ChangeError::Failed(why.into())),
+            _ => Ok(()),
+        }
+    }
+
     async fn run(&self, args: &[&str]) -> Result<String, LaunchctlError> {
         let command = args.join(" ");
         self.calls.lock().unwrap().push(command.clone());
@@ -57,6 +95,20 @@ impl Runner for Fake {
         };
         if self.broken.is_some() && self.broken == args.get(1).copied() {
             return Err(failed("Could not find domain"));
+        }
+        if args[0] == "print" && self.unloaded(args[1]) {
+            return Err(failed("Could not find service"));
+        }
+        if self
+            .changes
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.contains("bootout"))
+        {
+            let _ = self
+                .lingers
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         }
         let text = match command.as_str() {
             "print gui/501" => fixture!("gui"),

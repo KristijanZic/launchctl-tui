@@ -58,7 +58,11 @@ fn describe(fields: &mut Fields, service: &Service, details: Option<&Result<Insp
     let live = details.and_then(|details| details.as_ref().ok());
 
     fields.add("Target", &service.id.to_string());
-    fields.state(service.state());
+    // Such as "spawn scheduled", when launchd is holding back a restart.
+    let unusual = live
+        .and_then(|live| live.state.as_deref())
+        .filter(|state| !matches!(*state, "running" | "not running"));
+    fields.state(service.state(), unusual);
     if let Some(pid) = service.pid() {
         fields.add("PID", &pid.to_string());
     }
@@ -172,11 +176,12 @@ impl Fields {
         self.lines.push(Line::default());
     }
 
-    fn state(&mut self, state: State) {
+    fn state(&mut self, state: State, unusual: Option<&str>) {
         self.lines.push(Line::from(vec![
             name("State"),
             state_glyph(state),
             Span::from(format!(" {}", state.describe())),
+            unusual.map_or(Span::default(), |unusual| format!(", {unusual}").yellow()),
         ]));
     }
 

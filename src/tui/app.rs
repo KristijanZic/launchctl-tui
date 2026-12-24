@@ -1,6 +1,6 @@
 //! UI state. `update` is the only way it changes, and it does no I/O.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nucleo_matcher::{
@@ -11,6 +11,9 @@ use nucleo_matcher::{
 use crate::{
     cli::{Cli, Filter},
     launchd::{
+        actions::{self, Action, Job},
+        backend::JobError,
+        draft::{Draft, Review},
         logs::{self, LogEvent, LogRequest, LogTarget},
         model::{Runtime, Service, ServiceId, Snapshot},
         parse::Inspection,
@@ -20,6 +23,7 @@ use crate::{
 use super::{
     keymap::{self, Command},
     logs::LogView,
+    modal::{Dialog, Menu, Modal, Outcome, Toast},
 };
 
 #[derive(Debug)]
@@ -31,13 +35,15 @@ pub enum Msg {
     PlistText(PathBuf, Result<String, String>),
     /// An event for the log request with this generation.
     Log(u64, LogEvent),
-    /// Something to tell the user until the next key press.
-    Notice(String),
+    JobDone(Job, Result<(), JobError>),
+    Edited(Arc<Draft>, Result<Review, String>),
+    /// Something went wrong outside any job.
+    Failure(String),
     Quit,
 }
 
 /// Work for the runtime to carry out.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum Effect {
     /// Take a new snapshot now, without cached lookups.
     Refresh,
@@ -45,8 +51,19 @@ pub enum Effect {
     Inspect(Option<ServiceId>),
     ReadPlist(Option<PathBuf>),
     FollowLog(LogRequest),
+    Perform(Job),
+    /// Hand the terminal to `sudo` for a password, then finish the job.
+    Authorize(Job),
+    /// Hand the terminal to `$EDITOR`.
+    Edit(EditRequest),
     /// Hand the terminal to `$PAGER`.
     Page(Paged),
+}
+
+#[derive(Debug)]
+pub enum EditRequest {
+    Open(ServiceId, PathBuf),
+    Again(Arc<Draft>),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -99,7 +116,12 @@ pub struct App {
     pub plist_text: Option<(PathBuf, Result<String, String>)>,
     pub details_scroll: usize,
     pub logs: LogView,
-    pub notice: Option<String>,
+    pub modal: Option<Modal>,
+    pub toast: Option<Toast>,
+    /// The title of the job that is running.
+    pub busy: Option<String>,
+    /// Quit once the running job is done.
+    pub quitting: bool,
     /// Heights and extent from the last draw, used for paging and clamping.
     pub list_height: usize,
     pub details_height: usize,
@@ -128,7 +150,10 @@ impl App {
             plist_text: None,
             details_scroll: 0,
             logs: LogView::default(),
-            notice: None,
+            modal: None,
+            toast: None,
+            busy: None,
+            quitting: false,
             list_height: 1,
             details_height: 1,
             details_lines: 0,
@@ -168,8 +193,12 @@ impl App {
         match msg {
             Msg::Key(key) => {
                 self.dirty = true;
-                self.notice = None;
-                self.key(key)
+                self.toast = None;
+                if self.modal.is_some() {
+                    self.modal_key(key)
+                } else {
+                    self.key(key)
+                }
             }
             Msg::Resize => {
                 self.dirty = true;
@@ -197,8 +226,17 @@ impl App {
                 self.dirty |= self.logs.receive(generation, event);
                 Vec::new()
             }
-            Msg::Notice(notice) => {
-                self.notice = Some(notice);
+            Msg::JobDone(job, result) => {
+                self.dirty = true;
+                self.job_done(job, result)
+            }
+            Msg::Edited(draft, result) => {
+                self.dirty = true;
+                self.edited(draft, result);
+                Vec::new()
+            }
+            Msg::Failure(message) => {
+                self.toast = Some(Toast::error(message));
                 self.dirty = true;
                 Vec::new()
             }
@@ -219,6 +257,18 @@ impl App {
             self.warnings = snapshot.warnings;
             self.loaded = true;
             self.rebuild(selected);
+            // A menu for a service that is gone must not act on another one.
+            if let Some(Modal::Menu(menu)) = &self.modal
+                && self.selected_id().as_ref() != Some(&menu.id)
+            {
+                self.modal = None;
+            }
+            self.dirty = true;
+        }
+        if let Some(toast) = &mut self.toast
+            && toast.expire()
+        {
+            self.toast = None;
             self.dirty = true;
         }
         // Run counts can change even when the list doesn't.
@@ -300,7 +350,13 @@ impl App {
             }
             Command::Back => self.back(),
             Command::Refresh => return Some(Effect::Refresh),
-            Command::Quit => self.quit = true,
+            Command::Quit => self.ask_to_quit(),
+            Command::Menu => {
+                let id = self.selected_id()?;
+                self.modal = Some(Modal::Menu(Menu { id, cursor: 0 }));
+            }
+            Command::Act(action) => return self.act(action),
+            Command::Edit => return self.edit(),
         }
         None
     }
@@ -352,6 +408,166 @@ impl App {
         Effect::Inspect(loaded.map(|service| service.id.clone()))
     }
 
+    /// Quitting between two steps of a job could leave a service unloaded, so
+    /// wait for it, unless the user insists.
+    fn ask_to_quit(&mut self) {
+        match &self.busy {
+            Some(title) if !self.quitting => {
+                self.toast = Some(Toast::error(format!(
+                    "Quitting when this is done: {title}. Press q again to quit now."
+                )));
+                self.quitting = true;
+            }
+            _ => self.quit = true,
+        }
+    }
+
+    fn act(&mut self, action: Action) -> Option<Effect> {
+        let plan = action.plan(self.selected()?);
+        match plan {
+            Err(reason) => {
+                let name = action.name().to_lowercase();
+                self.toast = Some(Toast::error(format!("Can't {name}: {reason}.")));
+                None
+            }
+            Ok(plan) if plan.confirm => {
+                self.modal = Some(Modal::Dialog(Dialog::confirm(plan)));
+                None
+            }
+            Ok(plan) => self.perform(plan.job),
+        }
+    }
+
+    fn perform(&mut self, job: Job) -> Option<Effect> {
+        if let Some(title) = &self.busy {
+            self.toast = Some(Toast::error(format!("Still working on: {title}")));
+            return None;
+        }
+        self.busy = Some(job.title.clone());
+        Some(Effect::Perform(job))
+    }
+
+    fn job_done(&mut self, job: Job, result: Result<(), JobError>) -> Vec<Effect> {
+        if result == Err(JobError::NeedsPassword) {
+            return vec![Effect::Authorize(job)];
+        }
+        self.busy = None;
+        match result {
+            Ok(()) => self.toast = Some(Toast::success(format!("{}: done", job.title))),
+            Err(error) => match Dialog::save_failed(&job, &error) {
+                // The user's edits are at stake, so let them decide.
+                Some(dialog) => {
+                    self.modal = Some(Modal::Dialog(dialog));
+                    self.quitting = false;
+                }
+                None => self.toast = Some(Toast::job_failed(&job, &error)),
+            },
+        }
+        self.quit |= self.quitting;
+        vec![Effect::Refresh]
+    }
+
+    fn edit(&mut self) -> Option<Effect> {
+        if let Some(title) = &self.busy {
+            self.toast = Some(Toast::error(format!("Still working on: {title}")));
+            return None;
+        }
+        let service = self.selected()?;
+        if let Err(reason) = actions::check_edit(service) {
+            self.toast = Some(Toast::error(format!("Can't edit: {reason}.")));
+            return None;
+        }
+        let path = service.plist.as_ref()?.path.clone();
+        Some(Effect::Edit(EditRequest::Open(service.id.clone(), path)))
+    }
+
+    fn edited(&mut self, draft: Arc<Draft>, result: Result<Review, String>) {
+        let service = self.services.iter().find(|service| service.id == draft.id);
+        match result {
+            Err(error) => self.toast = Some(Toast::error(error)),
+            Ok(Review::Unchanged) => self.toast = Some(Toast::success("No changes to save")),
+            Ok(Review::Invalid(error)) => {
+                self.modal = Some(Modal::Dialog(Dialog::invalid(draft, &error)));
+            }
+            Ok(Review::Valid) => {
+                let reload = service.and_then(actions::reload_after_edit);
+                self.modal = Some(Modal::Dialog(Dialog::save(draft, reload)));
+            }
+        }
+    }
+
+    fn modal_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let command = keymap::lookup(key);
+        if key.modifiers.contains(KeyModifiers::CONTROL) && command == Some(Command::Quit) {
+            self.ask_to_quit();
+            return Vec::new();
+        }
+        let effect = match self.modal.take() {
+            Some(Modal::Menu(menu)) => self.menu_key(menu, key.code, command),
+            Some(Modal::Dialog(dialog)) => match dialog.choose(key.code) {
+                Ok(outcome) => self.conclude(outcome),
+                Err(dialog) => {
+                    self.modal = Some(Modal::Dialog(dialog));
+                    None
+                }
+            },
+            None => None,
+        };
+        effect.into_iter().collect()
+    }
+
+    fn menu_key(
+        &mut self,
+        mut menu: Menu,
+        key: KeyCode,
+        command: Option<Command>,
+    ) -> Option<Effect> {
+        // The list may have changed underneath; act only on what was shown.
+        if self.selected_id().as_ref() != Some(&menu.id) {
+            return None;
+        }
+        let last = Menu::COMMANDS.len() - 1;
+        let chosen = match (key, command) {
+            (KeyCode::Enter, _) => Menu::COMMANDS[menu.cursor],
+            (KeyCode::Esc | KeyCode::Char('q'), _) => return None,
+            (_, Some(Command::Down)) => {
+                menu.cursor = (menu.cursor + 1).min(last);
+                self.modal = Some(Modal::Menu(menu));
+                return None;
+            }
+            (_, Some(Command::Up)) => {
+                menu.cursor = menu.cursor.saturating_sub(1);
+                self.modal = Some(Modal::Menu(menu));
+                return None;
+            }
+            (_, Some(command)) if Menu::COMMANDS.contains(&command) => command,
+            _ => {
+                self.modal = Some(Modal::Menu(menu));
+                return None;
+            }
+        };
+        self.command(chosen)
+    }
+
+    fn conclude(&mut self, outcome: Outcome) -> Option<Effect> {
+        match outcome {
+            Outcome::Close => None,
+            Outcome::Perform(job) => {
+                let effect = self.perform(job.clone());
+                if effect.is_none()
+                    && let Some(dialog) = Dialog::save_failed(
+                        &job,
+                        &JobError::Failed("another job is still running".into()),
+                    )
+                {
+                    self.modal = Some(Modal::Dialog(dialog));
+                }
+                effect
+            }
+            Outcome::EditAgain(draft) => Some(Effect::Edit(EditRequest::Again(draft))),
+        }
+    }
+
     fn read_plist(&self) -> Effect {
         let plist = self.selected().and_then(|service| service.plist.as_ref());
         Effect::ReadPlist(plist.map(|plist| plist.path.clone()))
@@ -371,7 +587,7 @@ impl App {
             LogTarget::File(path) if path.is_file() => Paged::File(path.clone()),
             LogTarget::Unified(_) if !self.logs.lines.is_empty() => Paged::Text(self.logs.text()),
             _ => {
-                self.notice = Some("There is no log to open yet".into());
+                self.toast = Some(Toast::error("There is no log to open yet"));
                 return None;
             }
         };

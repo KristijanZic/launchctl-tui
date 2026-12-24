@@ -8,12 +8,15 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use launchctl_tui::{
     cli::Cli,
     launchd::{
+        backend::JobError,
+        draft::{Draft, Review},
         logs::{LogEvent, LogLine, MAX_LINES, StyledText, parse_event},
         model::Snapshot,
+        parse::Inspection,
         plist::read_text,
     },
     tui::{
-        app::{App, Effect, Msg, Paged, Pane},
+        app::{App, EditRequest, Effect, Msg, Paged, Pane},
         ui,
     },
 };
@@ -306,11 +309,225 @@ async fn the_pager_gets_the_whole_unified_log() {
     let mut app = app_on_hotkeys().await;
     let current = generation(&mut app);
     assert!(press(&mut app, KeyCode::Char('o')).is_empty());
-    assert!(app.notice.is_some());
+    assert!(app.toast.is_some());
     app.update(Msg::Log(current, numbered(0..300)));
     let effects = press(&mut app, KeyCode::Char('o'));
     let [Effect::Page(Paged::Text(text))] = effects.as_slice() else {
         panic!("expected one page request, got {effects:?}");
     };
     assert_eq!(text.lines().count(), 300);
+}
+
+async fn app_on(label: &str) -> App {
+    let mut app = app(&["--all"]).await;
+    while selected(&app) != label {
+        let before = app.cursor;
+        press(&mut app, KeyCode::Char('j'));
+        assert_ne!(app.cursor, before, "{label} isn't in the list");
+    }
+    app
+}
+
+fn toast(app: &App) -> &str {
+    app.toast.as_ref().map_or("", |toast| &toast.text)
+}
+
+/// The commands of the only effect, which must be to run a job.
+fn commands(effects: &[Effect]) -> Vec<String> {
+    let [Effect::Perform(job)] = effects else {
+        panic!("expected one job, got {effects:?}");
+    };
+    job.steps.iter().map(ToString::to_string).collect()
+}
+
+#[tokio::test]
+async fn stopping_asks_first_and_shows_the_command() {
+    let mut app = app_on("com.example.hotkeys").await;
+    assert!(press(&mut app, KeyCode::Char('x')).is_empty());
+    insta::assert_snapshot!(draw(&mut app, 100, 24).backend());
+    // Unrelated keys neither answer nor leak through to the list.
+    assert!(press(&mut app, KeyCode::Char('j')).is_empty());
+    assert!(app.modal.is_some());
+    assert_eq!(selected(&app), "com.example.hotkeys");
+    assert!(press(&mut app, KeyCode::Esc).is_empty());
+    assert!(app.modal.is_none() && app.busy.is_none());
+
+    press(&mut app, KeyCode::Char('x'));
+    let effects = press(&mut app, KeyCode::Char('y'));
+    assert_eq!(
+        commands(&effects),
+        ["launchctl kill SIGTERM gui/501/com.example.hotkeys"]
+    );
+}
+
+#[tokio::test]
+async fn starting_a_user_agent_does_not_ask() {
+    let mut app = app_on("com.example.sync").await;
+    let effects = press(&mut app, KeyCode::Char('s'));
+    assert_eq!(
+        commands(&effects),
+        ["launchctl kickstart gui/501/com.example.sync"]
+    );
+    // One job at a time.
+    assert!(press(&mut app, KeyCode::Char('s')).is_empty());
+    assert!(toast(&app).starts_with("Still working"));
+}
+
+#[tokio::test]
+async fn the_action_menu_explains_what_is_unavailable() {
+    let mut app = app_on("com.example.hotkeys").await;
+    press(&mut app, KeyCode::Enter);
+    insta::assert_snapshot!(draw(&mut app, 100, 24).backend());
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(toast(&app), "Can't start: it is already running.");
+}
+
+#[tokio::test]
+async fn a_menu_never_acts_on_a_different_service() {
+    let mut app = app_on("com.example.hotkeys").await;
+    press(&mut app, KeyCode::Enter);
+    let mut next = portable_snapshot().await;
+    next.services
+        .retain(|s| s.id.label != "com.example.hotkeys");
+    app.update(Msg::Snapshot(next));
+    assert!(app.modal.is_none());
+}
+
+#[tokio::test]
+async fn a_password_is_asked_for_only_when_sudo_needs_it() {
+    let mut app = app_on("com.example.daemon").await;
+    press(&mut app, KeyCode::Char('r'));
+    let mut effects = press(&mut app, KeyCode::Enter);
+    let Some(Effect::Perform(job)) = effects.pop() else {
+        panic!("no job");
+    };
+    let effects = app.update(Msg::JobDone(job.clone(), Err(JobError::NeedsPassword)));
+    assert!(matches!(effects.as_slice(), [Effect::Authorize(_)]));
+    assert!(app.busy.is_some());
+    let effects = app.update(Msg::JobDone(job, Ok(())));
+    assert!(matches!(effects.as_slice(), [Effect::Refresh]));
+    assert!(app.busy.is_none());
+    assert_eq!(toast(&app), "Restart com.example.daemon: done");
+}
+
+#[tokio::test]
+async fn quitting_waits_for_a_job_unless_repeated() {
+    for insist in [false, true] {
+        let mut app = app_on("com.example.sync").await;
+        let mut effects = press(&mut app, KeyCode::Char('s'));
+        let Some(Effect::Perform(job)) = effects.pop() else {
+            panic!("no job");
+        };
+        press(&mut app, KeyCode::Char('q'));
+        assert!(!app.quit);
+        if insist {
+            press(&mut app, KeyCode::Char('q'));
+        } else {
+            app.update(Msg::JobDone(job, Err(JobError::Failed("no".into()))));
+        }
+        assert!(app.quit);
+    }
+}
+
+/// A draft of a copy of the hotkeys plist, and the directory it lives in.
+fn draft(app: &App) -> (tempfile::TempDir, Arc<Draft>) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("com.example.hotkeys.plist");
+    std::fs::copy(
+        plists().join("user-agents/com.example.hotkeys.plist"),
+        &path,
+    )
+    .unwrap();
+    let id = app.selected().unwrap().id.clone();
+    let draft = Draft::open(id, &path).unwrap();
+    (directory, Arc::new(draft))
+}
+
+#[tokio::test]
+async fn an_edit_is_only_lost_by_choosing_to_discard_it() {
+    let mut app = app_on("com.example.hotkeys").await;
+    let effects = press(&mut app, KeyCode::Char('e'));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Edit(EditRequest::Open(..))]
+    ));
+    let (_directory, draft) = draft(&app);
+
+    app.update(Msg::Edited(
+        draft.clone(),
+        Ok(Review::Invalid("line 3".into())),
+    ));
+    press(&mut app, KeyCode::Esc);
+    assert!(app.modal.is_some(), "Esc must not discard");
+    let effects = press(&mut app, KeyCode::Char('e'));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Edit(EditRequest::Again(_))]
+    ));
+
+    app.update(Msg::Edited(draft.clone(), Ok(Review::Valid)));
+    let mut effects = press(&mut app, KeyCode::Char('r'));
+    let steps = commands(&effects);
+    assert!(steps[0].starts_with("save "));
+    assert_eq!(steps[1], "launchctl bootout gui/501/com.example.hotkeys");
+    assert!(steps[2].starts_with("launchctl bootstrap gui/501 /"));
+
+    // Saving fails: the edit is still there, to retry or change.
+    let Some(Effect::Perform(job)) = effects.pop() else {
+        panic!("no job");
+    };
+    app.update(Msg::JobDone(job.clone(), Err(JobError::Conflict)));
+    assert!(app.modal.is_some());
+    let effects = press(&mut app, KeyCode::Char('o'));
+    assert_eq!(commands(&effects).len(), 3);
+
+    // Saved, but reloading fails: say where that leaves things.
+    let mut job = job;
+    job.done = 2;
+    app.update(Msg::JobDone(job, Err(JobError::Failed("error 5".into()))));
+    assert!(toast(&app).contains("Your changes were saved."));
+    assert!(toast(&app).contains("unloaded now"));
+}
+
+#[tokio::test]
+async fn dialogs_fit_small_screens() {
+    let mut app = app_on("com.example.hotkeys").await;
+    let (_directory, draft) = draft(&app);
+    let error = "a very long problem ".repeat(60);
+    app.update(Msg::Edited(draft, Ok(Review::Invalid(error))));
+    let screen = draw(&mut app, 40, 15).backend().to_string();
+    assert!(screen.contains("Discard changes"), "{screen}");
+    app.update(Msg::Failure("x".repeat(3000)));
+    for (width, height) in [(1, 1), (5, 5), (40, 15), (200, 50)] {
+        draw(&mut app, width, height);
+    }
+}
+
+#[tokio::test]
+async fn success_messages_fade_but_errors_stay() {
+    let mut app = app(&[]).await;
+    for (review, stays) in [(Ok(Review::Unchanged), false), (Err("no".into()), true)] {
+        let mut hotkeys = app_on("com.example.hotkeys").await;
+        let (_directory, draft) = draft(&hotkeys);
+        hotkeys.update(Msg::Edited(draft, review));
+        for _ in 0..5 {
+            hotkeys.update(Msg::Snapshot(portable_snapshot().await));
+        }
+        assert_eq!(hotkeys.toast.is_some(), stays);
+    }
+    press(&mut app, KeyCode::Char('j'));
+    assert!(app.toast.is_none());
+}
+
+#[tokio::test]
+async fn a_delayed_restart_is_not_just_a_failure() {
+    let mut app = app_on("com.example.sync").await;
+    let id = app.selected().unwrap().id.clone();
+    let details = Inspection {
+        state: Some("spawn scheduled".into()),
+        ..Inspection::default()
+    };
+    app.update(Msg::Inspected(id, Box::new(Ok(details))));
+    let screen = draw(&mut app, 120, 24).backend().to_string();
+    assert!(screen.contains("failed, spawn scheduled"), "{screen}");
 }

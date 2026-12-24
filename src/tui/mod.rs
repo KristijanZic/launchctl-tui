@@ -1,10 +1,12 @@
 pub mod app;
 pub mod keymap;
 pub mod logs;
+pub mod modal;
 mod terminal;
 pub mod ui;
 
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -18,12 +20,13 @@ use tokio::{
     signal::unix::{SignalKind, signal},
     sync::{Notify, mpsc, watch},
     task::JoinSet,
-    time::{Instant, MissedTickBehavior, interval, timeout_at},
+    time::{Instant, sleep, timeout_at},
 };
 
 use crate::{
     cli::Cli,
     launchd::{
+        actions::Job,
         backend::Launchd,
         launchctl::Runner,
         logs::{LogEvent, LogRequest, follow_requests},
@@ -32,9 +35,10 @@ use crate::{
     },
 };
 
-use app::{App, Effect, Msg, Paged};
+use app::{App, Effect, Msg};
 
 const REFRESH: Duration = Duration::from_secs(2);
+const REFRESH_SOON: Duration = Duration::from_secs(1);
 const FRAME: Duration = Duration::from_millis(16);
 
 /// Run the UI until the user quits, restoring the terminal however it ends.
@@ -63,7 +67,9 @@ async fn event_loop<R: Runner>(
     let (inspect_tx, inspect_rx) = watch::channel(None);
     let (plist_tx, plist_rx) = watch::channel(None);
     let (follow_tx, follow_rx) = watch::channel(LogRequest::default());
+    let (job_tx, job_rx) = mpsc::channel(1);
     let requests = Requests {
+        jobs: job_tx,
         refresh: refresh.clone(),
         inspect: inspect_tx,
         plist: plist_tx,
@@ -78,7 +84,8 @@ async fn event_loop<R: Runner>(
     let launchd = Arc::new(launchd);
     tasks.spawn(watch_signals(tx.clone()));
     tasks.spawn(poll(launchd.clone(), refresh, tx.clone()));
-    tasks.spawn(inspect(launchd, inspect_rx, tx.clone()));
+    tasks.spawn(inspect(launchd.clone(), inspect_rx, tx.clone()));
+    tasks.spawn(work(launchd.clone(), job_rx, tx.clone()));
     tasks.spawn(read_plists(plist_rx, tx.clone()));
     tasks.spawn(follow_requests(log_program, follow_rx, log_tx));
 
@@ -99,16 +106,24 @@ async fn event_loop<R: Runner>(
         } else {
             inbox.next().await
         };
-        for effect in app.update(msg) {
-            let Some(paged) = requests.send(effect) else {
+        let mut effects = VecDeque::from(app.update(msg));
+        while let Some(effect) = effects.pop_front() {
+            let Some(effect) = requests.send(effect) else {
                 continue;
             };
+            // What's left needs the terminal, so stop reading from it.
             input.shutdown().await;
-            if let Err(e) = terminal::page(terminal, paged).await {
-                app.notice = Some(format!("{e:#}"));
-            }
+            let outcome = match effect {
+                Effect::Page(paged) => terminal::page(terminal, paged).await?,
+                Effect::Edit(request) => Some(terminal::edit(terminal, request).await?),
+                Effect::Authorize(job) => Some(terminal::authorize(terminal, &launchd, job).await?),
+                _ => None,
+            };
             input.spawn(read_input(tx.clone()));
             app.dirty = true;
+            if let Some(msg) = outcome {
+                effects.extend(app.update(msg));
+            }
         }
     }
     Ok(())
@@ -134,6 +149,7 @@ impl Inbox {
 
 /// Where effects go to be carried out.
 struct Requests {
+    jobs: mpsc::Sender<Job>,
     refresh: Arc<Notify>,
     inspect: watch::Sender<Option<ServiceId>>,
     plist: watch::Sender<Option<PathBuf>>,
@@ -141,14 +157,16 @@ struct Requests {
 }
 
 impl Requests {
-    /// Paging needs the terminal, so it is handed back to the caller.
-    fn send(&self, effect: Effect) -> Option<Paged> {
+    /// Effects that need the terminal are handed back to the caller.
+    fn send(&self, effect: Effect) -> Option<Effect> {
         match effect {
             Effect::Refresh => self.refresh.notify_one(),
             Effect::Inspect(id) => drop(self.inspect.send_replace(id)),
             Effect::ReadPlist(path) => drop(self.plist.send_replace(path)),
             Effect::FollowLog(request) => drop(self.follow.send_replace(request)),
-            Effect::Page(paged) => return Some(paged),
+            // The app runs one job at a time, so there is always room.
+            Effect::Perform(job) => drop(self.jobs.try_send(job)),
+            Effect::Page(_) | Effect::Edit(_) | Effect::Authorize(_) => return Some(effect),
         }
         None
     }
@@ -188,18 +206,37 @@ async fn watch_signals(tx: mpsc::Sender<Msg>) {
 }
 
 async fn poll<R: Runner>(launchd: Arc<Launchd<R>>, refresh: Arc<Notify>, tx: mpsc::Sender<Msg>) {
-    let mut ticks = interval(REFRESH);
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut wait = Duration::ZERO;
+    // Services keep changing for a moment after an action, so look more often.
+    let mut soon = 0;
     loop {
         tokio::select! {
-            _ = ticks.tick() => {}
-            () = refresh.notified() => launchd.forget_origins(),
+            () = sleep(wait) => {}
+            () = refresh.notified() => {
+                launchd.forget_origins();
+                soon = 3;
+            }
         }
+        wait = if soon > 0 { REFRESH_SOON } else { REFRESH };
+        soon = i32::max(soon - 1, 0);
         if tx
             .send(Msg::Snapshot(launchd.snapshot().await))
             .await
             .is_err()
         {
+            return;
+        }
+    }
+}
+
+async fn work<R: Runner>(
+    launchd: Arc<Launchd<R>>,
+    mut jobs: mpsc::Receiver<Job>,
+    tx: mpsc::Sender<Msg>,
+) {
+    while let Some(mut job) = jobs.recv().await {
+        let result = launchd.perform(&mut job, false).await;
+        if tx.send(Msg::JobDone(job, result)).await.is_err() {
             return;
         }
     }

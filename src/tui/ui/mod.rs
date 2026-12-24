@@ -1,6 +1,7 @@
 mod details;
 mod list;
 mod logs;
+mod modal;
 mod plist;
 mod wrap;
 
@@ -33,11 +34,12 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     details::draw(frame, details, app);
     logs::draw(frame, logs, app);
     draw_footer(frame, footer, app);
+    modal::draw(frame, main, app);
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
-    if let Some(notice) = &app.notice {
-        return frame.render_widget(Line::from(format!(" {notice}")).yellow(), area);
+    if let Some(title) = &app.busy {
+        return frame.render_widget(Line::from(format!(" Working: {title}…")).cyan(), area);
     }
     if let Some(warning) = app.warnings.first() {
         let more = match app.warnings.len() - 1 {
@@ -49,7 +51,9 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     }
     let mut spans = Vec::new();
     let mut width = 0;
-    let hints: Vec<(&str, &str)> = if app.searching {
+    let hints: Vec<(&str, &str)> = if let Some(modal) = &app.modal {
+        modal.hints()
+    } else if app.searching {
         vec![("Enter", "keep results"), ("Esc", "clear"), ("^U", "erase")]
     } else {
         BINDINGS

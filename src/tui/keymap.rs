@@ -2,6 +2,8 @@
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::launchd::actions::Action;
+
 use super::app::Pane;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +22,9 @@ pub enum Command {
     NextLog,
     ToggleFollow,
     OpenLog,
+    Menu,
+    Act(Action),
+    Edit,
     Search,
     ToggleHidden,
     Back,
@@ -93,13 +98,83 @@ pub const BINDINGS: &[Binding] = &[
         &[(NONE, KeyCode::Tab)],
         "Tab",
         "pane",
-        Footer::Always,
+        Footer::Never,
     ),
     binding(
         Command::FocusPrevious,
         &[(NONE, KeyCode::BackTab)],
         "S-Tab",
         "previous pane",
+        Footer::Never,
+    ),
+    binding(
+        Command::Menu,
+        &[(NONE, KeyCode::Enter)],
+        "Enter",
+        "actions",
+        Footer::Always,
+    ),
+    binding(
+        Command::Act(Action::Start),
+        &[(NONE, KeyCode::Char('s'))],
+        "s",
+        "start",
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Stop),
+        &[(NONE, KeyCode::Char('x'))],
+        "x",
+        "stop",
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Kill),
+        &[(NONE, KeyCode::Char('X'))],
+        "X",
+        "kill",
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Restart),
+        &[(NONE, KeyCode::Char('r'))],
+        "r",
+        "restart",
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Load),
+        &[(NONE, KeyCode::Char('b'))],
+        "b",
+        "load",
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Unload),
+        &[(NONE, KeyCode::Char('B'))],
+        "B",
+        "unload",
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Enable),
+        &[(NONE, KeyCode::Char('E'))],
+        "E",
+        "enable",
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Disable),
+        &[(NONE, KeyCode::Char('D'))],
+        "D",
+        "disable",
+        Footer::Never,
+    ),
+    binding(
+        Command::Edit,
+        &[(NONE, KeyCode::Char('e'))],
+        "e",
+        "edit the plist",
         Footer::Never,
     ),
     binding(
@@ -208,6 +283,14 @@ pub const BINDINGS: &[Binding] = &[
         Footer::Never,
     ),
 ];
+
+/// How to write the key for a command, if it has one.
+pub fn keys_for(command: Command) -> Option<&'static str> {
+    BINDINGS
+        .iter()
+        .find(|binding| binding.command == command)
+        .map(|binding| binding.keys_text)
+}
 
 pub fn lookup(key: KeyEvent) -> Option<Command> {
     // Shift is already part of the character, and terminals differ on

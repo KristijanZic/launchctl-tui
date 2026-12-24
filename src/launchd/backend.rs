@@ -2,13 +2,16 @@ use std::{
     collections::{HashMap, HashSet},
     path::Path,
     sync::{Arc, Mutex, PoisonError},
+    time::Duration,
 };
 
 use futures::{StreamExt, future::join_all, stream};
 
 use super::{
+    actions::{Job, Step},
     discovery::{PlistCache, Root, classify},
-    launchctl::{LaunchctlError, Runner},
+    draft::SaveError,
+    launchctl::{ChangeError, LaunchctlError, Runner},
     merge::{DomainState, Index, Origin, merge},
     model::{Domain, JobKind, ServiceId, Snapshot, Source},
     parse::{self, Inspection},
@@ -17,6 +20,29 @@ use super::{
 
 /// How many `launchctl print <service>` calls may run at once.
 const LOOKUPS: usize = 8;
+
+/// How long a job may take to disappear after `bootout`.
+const BOOTOUT_POLL: Duration = Duration::from_millis(100);
+const BOOTOUT_POLLS: usize = 100;
+
+/// Why a [`Job`] stopped. `job.done` says how far it got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobError {
+    /// Run it again with the terminal available for a password.
+    NeedsPassword,
+    /// The plist changed on disk while it was being edited.
+    Conflict,
+    Failed(String),
+}
+
+impl From<ChangeError> for JobError {
+    fn from(error: ChangeError) -> Self {
+        match error {
+            ChangeError::NeedsPassword => Self::NeedsPassword,
+            ChangeError::Failed(message) => Self::Failed(message),
+        }
+    }
+}
 
 /// Read access to launchd, over any [`Runner`].
 pub struct Launchd<R> {
@@ -68,6 +94,55 @@ impl<R: Runner> Launchd<R> {
     pub async fn inspect(&self, id: &ServiceId) -> Result<Inspection, LaunchctlError> {
         let text = self.runner.run(&["print", &id.to_string()]).await?;
         Ok(parse::service(&text))
+    }
+
+    /// Carry out the rest of a job. See [`Runner::change`] for `may_prompt`.
+    pub async fn perform(&self, job: &mut Job, may_prompt: bool) -> Result<(), JobError> {
+        while let Some(step) = job.steps.get(job.done) {
+            match step {
+                Step::Run(command) => self.runner.change(command, may_prompt).await?,
+                Step::Bootout { command, id } => {
+                    match self.runner.change(command, may_prompt).await {
+                        // It is on its way out, and the wait will tell.
+                        Err(ChangeError::Failed(message))
+                            if message.contains("36: Operation now in progress") => {}
+                        result => result?,
+                    }
+                    self.wait_until_gone(id).await?;
+                }
+                Step::Save { draft, overwrite } => {
+                    let draft = draft.clone();
+                    let overwrite = *overwrite;
+                    let commands = tokio::task::spawn_blocking(move || draft.save(overwrite))
+                        .await
+                        .map_err(|e| JobError::Failed(e.to_string()))?
+                        .map_err(|e| match e {
+                            SaveError::Conflict => JobError::Conflict,
+                            SaveError::Failed(message) => JobError::Failed(message),
+                        })?;
+                    for command in &commands {
+                        self.runner.change(command, may_prompt).await?;
+                    }
+                }
+            }
+            job.done += 1;
+        }
+        Ok(())
+    }
+
+    async fn wait_until_gone(&self, id: &ServiceId) -> Result<(), JobError> {
+        for _ in 0..BOOTOUT_POLLS {
+            match self.runner.run(&["print", &id.to_string()]).await {
+                // launchd answered, and it doesn't know the job.
+                Err(LaunchctlError::Failed { .. }) => return Ok(()),
+                Ok(_) | Err(LaunchctlError::TimedOut { .. }) => {}
+            }
+            tokio::time::sleep(BOOTOUT_POLL).await;
+        }
+        Err(JobError::Failed(format!(
+            "{} is still shutting down; try again in a moment",
+            id.label
+        )))
     }
 
     async fn read_domain(&self, domain: Domain) -> (DomainState, Vec<String>) {
