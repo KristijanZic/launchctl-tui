@@ -7,6 +7,10 @@ read plists and logs, and start, stop, load or edit services without
 remembering `launchctl` syntax. Inspired by
 [systemctl-tui](https://github.com/rgwood/systemctl-tui).
 
+![The services, with the details and logs of the selected one](assets/screenshots/overview.png)
+
+<pre><img src="assets/screenshots/actions.png" alt="The actions for a service, with an explanation of the highlighted one" width="360"> <img src="assets/screenshots/logs.png" alt="The logs pane, made larger by dragging its border" width="360"> <img src="assets/screenshots/plist.png" alt="The plist of a service, with its keys in color" width="360"> <img src="assets/screenshots/keybinds.png" alt="The list of keys, grouped by purpose" width="360"> <img src="assets/screenshots/keybinds-filter.png" alt="The list of keys, filtered by what is typed" width="360"></pre>
+
 ## Install
 
 You need a Mac; the Nix package is for Apple silicon.
