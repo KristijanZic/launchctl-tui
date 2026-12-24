@@ -11,7 +11,7 @@ use crate::{
     tui::app::{App, Pane},
 };
 
-use super::{active, draw_search, pane, state_glyph};
+use super::{accent, active, border, draw_search, pane, state_glyph};
 
 /// Below this width only the most useful columns are shown.
 const COMPACT: u16 = 44;
@@ -19,7 +19,7 @@ const COMPACT: u16 = 44;
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let total = app.rows.len();
     let position = format!("{} of {total}─", total.min(app.cursor + 1));
-    let block = pane(1, title(app), app.focus == Pane::List)
+    let block = pane(1, title(app), border(app, Pane::List))
         .title_bottom(Line::from(position).right_aligned());
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -110,7 +110,10 @@ fn right(text: impl Into<Line<'static>>) -> Cell<'static> {
 /// The name and count, then whatever narrows the list.
 fn title(app: &App) -> Vec<Vec<Span<'static>>> {
     let count = format!(" {}/{}", app.rows.len(), app.services.len());
-    let mut parts = vec![vec![active("Services"), count.into()]];
+    let mut parts = vec![vec![
+        active("Services", accent(app, Pane::List)),
+        count.into(),
+    ]];
     if !app.filters.is_empty() {
         let names: Vec<_> = app.filters.iter().map(|filter| filter.name()).collect();
         parts.push(vec![names.join(",").into()]);

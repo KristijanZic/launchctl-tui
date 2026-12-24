@@ -23,7 +23,12 @@ use launchctl_tui::{
         ui,
     },
 };
-use ratatui::{Terminal, backend::TestBackend, layout::Rect, style::Color};
+use ratatui::{
+    Terminal,
+    backend::TestBackend,
+    layout::Rect,
+    style::{Color, Modifier},
+};
 
 /// The fixture services, with paths that don't depend on this checkout.
 async fn portable_snapshot() -> Snapshot {
@@ -600,7 +605,7 @@ async fn help_lists_every_binding() {
         // In the colour of the border. Each line starts with a quote.
         let y = screen.lines().position(|line| line.contains(&heading));
         for at in [x - 1, x + 3] {
-            assert_eq!(buffer[(at as u16, y.unwrap() as u16)].fg, Color::Cyan);
+            assert_eq!(buffer[(at as u16, y.unwrap() as u16)].fg, Color::Green);
         }
     }
     // On a small screen, scrolling reaches the end and no further.
@@ -1063,9 +1068,9 @@ async fn titles_show_the_focused_pane_and_open_tabs() {
         ];
         for (number, (pane, area)) in panes.into_iter().enumerate() {
             let color = if pane == focus {
-                Color::Cyan
+                Color::Green
             } else {
-                Color::DarkGray
+                Color::Reset
             };
             // The corner, the number and the border around it all match.
             for (x, symbol) in ["╭", "─", "[", &(number + 1).to_string(), "]", "─"]
@@ -1078,10 +1083,10 @@ async fn titles_show_the_focused_pane_and_open_tabs() {
         }
         // Open tabs don't depend on the focus.
         let services = (app.areas.list.x + 6, app.areas.list.y);
-        assert_eq!(buffer[services].fg, Color::Cyan);
+        assert_eq!(buffer[services].fg, Color::Green);
         for tabs in [&app.areas.details_tabs, &app.areas.log_tabs] {
-            assert_eq!(buffer[(tabs[0].x, tabs[0].y)].fg, Color::Cyan);
-            assert_eq!(buffer[(tabs[1].x, tabs[1].y)].fg, Color::DarkGray);
+            assert_eq!(buffer[(tabs[0].x, tabs[0].y)].fg, Color::Green);
+            assert_eq!(buffer[(tabs[1].x, tabs[1].y)].fg, Color::Reset);
         }
     }
 }
@@ -1246,12 +1251,11 @@ async fn keybinds_popup() {
 
 #[tokio::test]
 async fn popup_titles_have_the_color_of_their_border() {
-    // A question's border is yellow, so its title is too.
     for (key, title, color) in [
-        ('?', "Keybinds", Color::Cyan),
-        ('f', "Filter", Color::Cyan),
-        ('\n', "com.example.hotkeys", Color::Cyan),
-        ('x', "Stop com.example.hotkeys?", Color::Yellow),
+        ('?', "Keybinds", Color::Green),
+        ('f', "Filter", Color::Green),
+        ('\n', "com.example.hotkeys", Color::Green),
+        ('x', "Stop com.example.hotkeys?", Color::Green),
     ] {
         let mut app = app_on("com.example.hotkeys").await;
         match key {
@@ -1290,7 +1294,7 @@ async fn keybinds_can_be_highlighted_and_explained() {
             .find(|y| {
                 buffer[(list.x + 2, *y)]
                     .modifier
-                    .contains(ratatui::style::Modifier::REVERSED)
+                    .contains(Modifier::REVERSED)
             })
             .expect("the highlight is in view");
         assert!(row(list, highlighted).contains(binding.help));
@@ -1381,7 +1385,6 @@ async fn the_mouse_reads_keybinds_without_running_them() {
 
 #[tokio::test]
 async fn the_highlight_in_popups_spans_the_whole_row() {
-    use ratatui::style::Modifier;
     for (key, downs) in [('?', 0), ('?', 16), ('f', 0), ('\n', 1)] {
         let mut app = app_on("com.example.hotkeys").await;
         press(
@@ -1398,15 +1401,15 @@ async fn the_highlight_in_popups_spans_the_whole_row() {
             let terminal = draw(&mut app, width, 40);
             let buffer = terminal.backend().buffer();
             let area = app.areas.modal;
-            let reversed = |x, y| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
+            let selected = |x, y| buffer[(x, y)].modifier.contains(Modifier::REVERSED);
             let rows: Vec<_> = (area.top()..area.bottom())
-                .filter(|&y| reversed(area.x + 2, y))
+                .filter(|&y| selected(area.x + 2, y))
                 .collect();
             assert_eq!(rows.len(), 1, "{key:?}");
             // Up to the padding inside the border, and no further.
             for x in area.left()..area.right() {
                 let inside = x >= area.left() + 2 && x < area.right() - 2;
-                assert_eq!(reversed(x, rows[0]), inside, "{key:?} at {x}");
+                assert_eq!(selected(x, rows[0]), inside, "{key:?} at {x}");
             }
         }
     }
@@ -1539,4 +1542,42 @@ async fn searching_a_full_log_is_quick() {
     type_text(&mut app, "line 99");
     let each = start.elapsed() / 7;
     assert!(each.as_millis() < 500, "{each:?}");
+}
+
+#[tokio::test]
+async fn the_colors_are_those_of_lazygit() {
+    let mut app = app_on("com.example.hotkeys").await;
+    // The list's border. The highlight and the footer are always the same.
+    let border = |app: &mut App| {
+        let terminal = draw(app, 120, 30);
+        let buffer = terminal.backend().buffer();
+        let (list, rows) = (app.areas.list, app.areas.rows);
+        let y = rows.y + (app.cursor - app.areas.first_row) as u16;
+        let selected = &buffer[(rows.x + 2, y)];
+        assert_eq!((selected.fg, selected.bg), (Color::Reset, Color::Reset));
+        assert_eq!(selected.modifier, Modifier::REVERSED);
+        assert_eq!(buffer[(1, 29)].fg, Color::Blue);
+        buffer[(list.x, list.y)].fg
+    };
+    assert_eq!(border(&mut app), Color::Green);
+    press(&mut app, KeyCode::Char('2'));
+    assert_eq!(border(&mut app), Color::Reset);
+    press(&mut app, KeyCode::Char('1'));
+    // A popup takes the focus from the pane.
+    press(&mut app, KeyCode::Char('?'));
+    assert_eq!(border(&mut app), Color::Reset);
+    // Searching turns what is focused cyan.
+    type_text(&mut app, "/a");
+    let terminal = draw(&mut app, 120, 30);
+    let place = app.areas.modal;
+    let corner = &terminal.backend().buffer()[(place.x, place.y)];
+    assert_eq!(corner.fg, Color::Cyan);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Esc);
+    type_text(&mut app, "/hotkeys");
+    assert_eq!(border(&mut app), Color::Cyan);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(border(&mut app), Color::Cyan, "until it is cleared");
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(border(&mut app), Color::Green);
 }

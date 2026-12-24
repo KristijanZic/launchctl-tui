@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::{ACTIVE, active, draw_separator, draw_thumb, prompt, wrap::wrap};
+use super::{ACTIVE, SEARCHING, active, draw_separator, draw_thumb, prompt, wrap::wrap};
 
 /// Widest text inside a box.
 const TEXT: u16 = 68;
@@ -113,7 +113,7 @@ impl Picker<'_> {
             && area.width > 4
         {
             let y = area.y + 1 + cells(room);
-            draw_separator(frame, area, y, Style::new().fg(self.color));
+            draw_separator(frame, area, y, Style::new().fg(self.color).bold());
             let text = Rect::new(area.x + 2, y + 1, area.width - 4, 1);
             frame.render_widget(footer, text.intersection(area));
         }
@@ -121,7 +121,7 @@ impl Picker<'_> {
             let top = area.y + 1;
             let height = cells(room).min(area.bottom().saturating_sub(top + 1));
             let track = Rect::new(area.right().saturating_sub(1), top, 1, height);
-            let style = Style::new().fg(self.color);
+            let style = Style::new().fg(self.color).bold();
             draw_thumb(frame, track, skip..skip + room, total, style);
         }
         skip
@@ -202,8 +202,13 @@ fn draw_filters(frame: &mut Frame, area: Rect, filters: &Filters, app: &mut App)
 /// The keybinds, with room below them to explain the highlighted one.
 fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     let everything: Vec<usize> = (0..Help::entries().count()).collect();
-    let everything = help_lines(&everything);
-    let mut lines = help_lines(&help.found);
+    let color = if help.filter.is_some() {
+        SEARCHING
+    } else {
+        ACTIVE
+    };
+    let everything = help_lines(&everything, color);
+    let mut lines = help_lines(&help.found, color);
     if lines.is_empty() {
         lines.push((None, Line::from("No such keybind").dark_gray()));
     }
@@ -226,7 +231,7 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     });
     let picker = Picker {
         title: "Keybinds",
-        color: ACTIVE,
+        color,
         footer,
         least: (widest, everything.len()),
         lines,
@@ -246,14 +251,14 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
             height: cells(lines.len() + 2),
             ..app.areas.modal
         };
-        render(frame, place, "", lines, Color::DarkGray);
+        render(frame, place, "", lines, Color::Reset);
         app.areas.about = place;
     }
 }
 
 /// The given entries under the headings of their sections, each with its
 /// position among them.
-fn help_lines(found: &[usize]) -> Vec<(Option<usize>, Line<'static>)> {
+fn help_lines(found: &[usize], color: Color) -> Vec<(Option<usize>, Line<'static>)> {
     let mut lines = Vec::new();
     let mut section = "";
     let entries = Help::entries().enumerate();
@@ -264,8 +269,8 @@ fn help_lines(found: &[usize]) -> Vec<(Option<usize>, Line<'static>)> {
                 lines.push((None, Line::default()));
             }
             // In the column of the descriptions, past the keys.
-            let line = format!("{:5}  ─── ", "").fg(ACTIVE);
-            lines.push((None, Line::from(vec![line, active(entry.section)])));
+            let line = format!("{:5}  ─── ", "").fg(color);
+            lines.push((None, Line::from(vec![line, active(entry.section, color)])));
             section = entry.section;
         }
         let keys = format!("{:>5}  ", entry.keys).cyan();
@@ -309,7 +314,7 @@ fn draw_dialog(frame: &mut Frame, area: Rect, dialog: &Dialog, app: &mut App) {
     }
     let picker = Picker {
         title: &dialog.title,
-        color: Color::Yellow,
+        color: ACTIVE,
         footer: None,
         least: (0, 0),
         lines,
@@ -349,11 +354,11 @@ fn cells(count: usize) -> u16 {
 fn render(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, color: Color) {
     let mut block = Block::bordered()
         .border_type(BorderType::Rounded)
-        .border_style(color)
+        .border_style(Style::new().fg(color).bold())
         .padding(Padding::horizontal(1));
     if !title.is_empty() {
         // The border, and so its colour, runs into the title.
-        let title = vec!["─".fg(color), title.fg(color).bold()];
+        let title = vec!["─".fg(color).bold(), title.fg(color).bold()];
         block = block.title(Line::from(title));
     }
     frame.render_widget(Clear, area);

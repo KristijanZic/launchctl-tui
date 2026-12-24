@@ -86,7 +86,7 @@ fn draw_scrollbars(frame: &mut Frame, app: &App) {
             inside - search,
         );
         if cut_off || view.start > 0 || view.end < total {
-            draw_thumb(frame, track, view, total, border(app.focus == pane));
+            draw_thumb(frame, track, view, total, border(app, pane));
         }
     }
 }
@@ -119,7 +119,7 @@ fn draw_search(frame: &mut Frame, area: Rect, inner: Rect, app: &App, pane: Pane
     if height == 0 {
         return inner;
     }
-    let style = border(app.focus == pane);
+    let style = border(app, pane);
     if height > 1 {
         draw_separator(frame, area, inner.bottom() - 2, style);
     }
@@ -145,7 +145,7 @@ fn prompt(label: &'static str, text: &str, typing: bool, width: usize) -> Line<'
     let skip = text.chars().count().saturating_sub(room);
     let text: String = text.chars().skip(skip).collect();
     let caret = if typing { "▏" } else { "" };
-    Line::from(vec![label.fg(ACTIVE), format!("{text}{caret}").into()])
+    Line::from(format!("{label}{text}{caret}")).fg(SEARCHING)
 }
 
 /// Draw a scrollbar's thumb over the piece of border next to what scrolls.
@@ -206,36 +206,66 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     let mut spans = vec![Span::from(" ")];
     for (index, (name, keys)) in hints.into_iter().enumerate() {
         if index > 0 {
-            spans.push(" | ".dark_gray());
+            spans.push(" | ".into());
         }
-        spans.push(format!("{name}: ").into());
-        spans.push(keys.fg(ACTIVE).bold());
+        spans.push(format!("{name}: {keys}").into());
     }
-    frame.render_widget(Line::from(spans), area);
+    frame.render_widget(Line::from(spans).fg(HINTS), area);
 }
 
+// The colours are those of lazygit's default theme.
 /// Marks the focused pane, and the open tab of every pane.
-const ACTIVE: Color = Color::Cyan;
+const ACTIVE: Color = Color::Green;
+/// Takes the place of `ACTIVE` where something is searched for.
+const SEARCHING: Color = Color::Cyan;
+const HINTS: Color = Color::Blue;
+
+/// Whether keys go to a pane. Popups take them all.
+fn is_focused(app: &App, pane: Pane) -> bool {
+    app.focus == pane && app.modal.is_none()
+}
+
+/// The colour of a pane's open tab, and of its border while focused.
+fn accent(app: &App, pane: Pane) -> Color {
+    if is_focused(app, pane) && search_of(app, pane).is_some() {
+        SEARCHING
+    } else {
+        ACTIVE
+    }
+}
+
+fn border(app: &App, pane: Pane) -> Style {
+    if is_focused(app, pane) {
+        Style::new().fg(accent(app, pane)).bold()
+    } else {
+        Style::new()
+    }
+}
+
 const BETWEEN_TABS: &str = " - ";
 /// Cells of a pane's title before its own text: `─[1]─`.
 const NUMBER_WIDTH: u16 = 5;
 
 /// The name of an open tab.
-fn active(name: &str) -> Span<'_> {
-    name.fg(ACTIVE).bold()
+fn active(name: &str, color: Color) -> Span<'_> {
+    name.fg(color).bold()
 }
 
 /// The names of a pane's tabs, with the open one standing out.
-fn tabs<'a>(names: impl IntoIterator<Item = &'a str>, current: usize) -> Vec<Span<'a>> {
+fn tabs<'a>(
+    names: impl IntoIterator<Item = &'a str>,
+    current: usize,
+    color: Color,
+) -> Vec<Span<'a>> {
     let mut spans = Vec::new();
     for (index, name) in names.into_iter().enumerate() {
         if index > 0 {
-            spans.push(BETWEEN_TABS.dark_gray());
+            spans.push(BETWEEN_TABS.into());
         }
         spans.push(if index == current {
-            active(name)
+            active(name, color)
         } else {
-            name.dark_gray()
+            name.into()
         });
     }
     spans
@@ -256,14 +286,9 @@ fn tab_areas<'a>(pane: Rect, before: u16, names: impl IntoIterator<Item = &'a st
         .collect()
 }
 
-fn border(focused: bool) -> Style {
-    Style::new().fg(if focused { ACTIVE } else { Color::DarkGray })
-}
-
 /// A numbered pane, with the border running between the parts of its title:
 /// `╭─[1]─Services 13/16─failed───╮`.
-fn pane(number: u8, parts: Vec<Vec<Span<'_>>>, focused: bool) -> Block<'_> {
-    let border = border(focused);
+fn pane(number: u8, parts: Vec<Vec<Span<'_>>>, border: Style) -> Block<'_> {
     let mut title = vec![Span::styled(format!("─[{number}]"), border)];
     for part in parts {
         title.push(Span::styled("─", border));

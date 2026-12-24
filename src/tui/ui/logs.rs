@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    draw_search, pane, tab_areas, tabs,
+    accent, border, draw_search, pane, tab_areas, tabs,
     wrap::{self, breaks},
 };
 
@@ -25,12 +25,14 @@ use super::{
 const MAX_ROWS: usize = 20;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
-    let focused = app.focus == Pane::Logs;
+    let border = border(app, Pane::Logs);
+    let accent = accent(app, Pane::Logs);
     let logs = &mut app.logs;
     let mut title = vec!["Logs: ".into()];
     title.extend(tabs(
         logs.sources.iter().map(|(name, _)| *name),
         logs.choice,
+        accent,
     ));
     app.areas.logs = area;
     app.areas.log_tabs = tab_areas(area, 6, logs.sources.iter().map(|(name, _)| *name));
@@ -40,7 +42,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         "paused─"
     };
     let block =
-        pane(3, vec![title], focused).title_top(Line::from(status).dark_gray().right_aligned());
+        pane(3, vec![title], border).title_top(Line::from(status).style(border).right_aligned());
     let inner = block.inner(area);
     frame.render_widget(block, area);
     let inner = draw_search(frame, area, inner, app, Pane::Logs);
