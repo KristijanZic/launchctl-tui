@@ -1,4 +1,6 @@
-# launchctl-tui
+<h1 align="center">
+  <img src="assets/logo.svg" alt="launchctl-tui" width="600">
+</h1>
 
 A keyboard-driven terminal UI for macOS launchd services: see what is running,
 read plists and logs, and start, stop, load or edit services without
