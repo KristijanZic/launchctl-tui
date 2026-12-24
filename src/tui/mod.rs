@@ -1,6 +1,7 @@
 pub mod app;
 mod input;
 pub mod keymap;
+pub mod layout;
 pub mod logs;
 pub mod modal;
 mod terminal;
@@ -18,7 +19,7 @@ use std::{
 use anyhow::Result;
 use crossterm::{
     clipboard::CopyToClipboard,
-    event::{Event, EventStream, KeyEventKind, MouseEventKind},
+    event::{Event, EventStream, KeyEventKind},
     execute,
 };
 use futures::StreamExt;
@@ -45,6 +46,7 @@ use crate::{
 };
 
 use app::{App, Effect, Msg};
+use layout::Layout;
 
 const REFRESH: Duration = Duration::from_secs(2);
 const REFRESH_SOON: Duration = Duration::from_secs(1);
@@ -57,6 +59,8 @@ pub struct Tools {
     pub log: PathBuf,
     /// Copies its input to the clipboard.
     pub clipboard: PathBuf,
+    /// Keeps the sizes of the panes, if they should outlast this run.
+    pub layout: Option<PathBuf>,
 }
 
 impl Default for Tools {
@@ -64,6 +68,7 @@ impl Default for Tools {
         Self {
             log: "/usr/bin/log".into(),
             clipboard: "/usr/bin/pbcopy".into(),
+            layout: None,
         }
     }
 }
@@ -71,7 +76,11 @@ impl Default for Tools {
 /// Run the UI until the user quits, restoring the terminal however it ends.
 pub async fn run<R: Runner>(launchd: Launchd<R>, tools: Tools, cli: &Cli) -> Result<()> {
     let mut terminal = terminal::start()?;
-    let result = event_loop(&mut terminal, launchd, tools, App::new(cli)).await;
+    let mut app = App::new(cli);
+    if let Some(path) = &tools.layout {
+        app.restore(Layout::load(path));
+    }
+    let result = event_loop(&mut terminal, launchd, tools, app).await;
     terminal::give_back();
     result
 }
@@ -119,6 +128,7 @@ async fn event_loop<R: Runner>(
         // Draw as soon as a frame is due, however fast messages come in.
         if app.dirty && Instant::now() >= next_frame {
             terminal.draw(|frame| ui::draw(frame, &mut app))?;
+            terminal::show_resizing(app.at_divider());
             app.dirty = false;
             next_frame = Instant::now() + FRAME;
             continue;
@@ -138,6 +148,16 @@ async fn event_loop<R: Runner>(
             };
             if let Effect::Copy(text) = effect {
                 tasks.spawn(copy(tools.clipboard.clone(), text, tx.clone()));
+                continue;
+            }
+            if let Effect::SaveLayout(layout) = effect {
+                // Done right here, so that quitting can't cut it short.
+                if let Some(path) = &tools.layout
+                    && let Err(e) = layout.save(path)
+                {
+                    let message = format!("Can't save the pane sizes: {e}");
+                    effects.extend(app.update(Msg::Failure(message)));
+                }
                 continue;
             }
             // What's left needs the terminal, so stop reading from it.
@@ -186,7 +206,7 @@ struct Requests {
 }
 
 impl Requests {
-    /// Effects that need the terminal are handed back to the caller.
+    /// Effects that aren't for a task are handed back to the caller.
     fn send(&self, effect: Effect) -> Option<Effect> {
         match effect {
             Effect::Refresh => self.refresh.notify_one(),
@@ -195,7 +215,11 @@ impl Requests {
             Effect::FollowLog(request) => drop(self.follow.send_replace(request)),
             // The app runs one job at a time, so there is always room.
             Effect::Perform(job) => drop(self.jobs.try_send(job)),
-            Effect::Page(_) | Effect::Edit(_) | Effect::Authorize(_) | Effect::Copy(_) => {
+            Effect::Page(_)
+            | Effect::Edit(_)
+            | Effect::Authorize(_)
+            | Effect::Copy(_)
+            | Effect::SaveLayout(_) => {
                 return Some(effect);
             }
         }
@@ -208,8 +232,8 @@ async fn read_input(tx: mpsc::Sender<Msg>) {
     while let Some(Ok(event)) = events.next().await {
         let msg = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => Msg::Key(key),
-            // Terminals also report every movement, which we have no use for.
-            Event::Mouse(mouse) if mouse.kind != MouseEventKind::Moved => Msg::Mouse(mouse),
+            Event::Mouse(mouse) => Msg::Mouse(mouse),
+            Event::FocusLost => Msg::FocusLost,
             Event::Resize(..) => Msg::Resize,
             _ => continue,
         };

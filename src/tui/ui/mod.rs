@@ -20,7 +20,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::launchd::model::State;
 
 use super::{
-    app::{App, Areas, Pane},
+    app::{App, Areas, Divider, Pane},
     keymap,
 };
 
@@ -34,11 +34,20 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     let [main, footer] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
     let [services, details, logs] = if main.width >= WIDE {
-        let [left, right] = Layout::horizontal([Constraint::Fill(1); 2]).areas(main);
+        app.areas.side_by_side = Some(main);
+        let left = Constraint::Length(app.list_width(main.width));
+        let [left, right] = Layout::horizontal([left, Constraint::Fill(1)]).areas(main);
         let [top, bottom] = Layout::vertical([Constraint::Fill(1); 2]).areas(right);
         [left, top, bottom]
     } else {
         Layout::vertical([Constraint::Fill(1); 3]).areas(main)
+    };
+    let together = details.union(logs);
+    let [details, logs] = match app.details_height(together.height) {
+        Some(height) => {
+            Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]).areas(together)
+        }
+        None => [details, logs],
     };
     if main.width < WIDE && main.height < TALL {
         match app.focus {
@@ -47,13 +56,49 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
             Pane::Logs => logs::draw(frame, main, app),
         }
     } else {
+        app.areas.stacked = Some(together);
         list::draw(frame, services, app);
         details::draw(frame, details, app);
         logs::draw(frame, logs, app);
     }
     draw_scrollbars(frame, app);
+    if let Some(divider) = app.at_divider() {
+        highlight(frame, app, divider);
+    }
     draw_footer(frame, footer, app);
     modal::draw(frame, main, app);
+}
+
+/// Thicken the two borders of a divider.
+fn highlight(frame: &mut Frame, app: &App, divider: Divider) {
+    let Some(borders) = app.borders(divider) else {
+        return;
+    };
+    let buffer = frame.buffer_mut();
+    for at in borders.positions() {
+        let cell = &mut buffer[at];
+        // The corners and joints meet the thin lines of the other borders.
+        let thick = match (divider, cell.symbol()) {
+            (Divider::List, "│") => "┃",
+            (Divider::List, "╮") => "┒",
+            (Divider::List, "╯") => "┚",
+            (Divider::List, "┤") => "┨",
+            (Divider::List, "╭") => "┎",
+            (Divider::List, "╰") => "┖",
+            (Divider::List, "├") => "┠",
+            // The scrollbar is thick already.
+            (Divider::List, "▐") => "▐",
+            (Divider::Details, "─") => "━",
+            (Divider::Details, "╮") => "┑",
+            (Divider::Details, "╯") => "┙",
+            (Divider::Details, "╭") => "┍",
+            (Divider::Details, "╰") => "┕",
+            // Titles stay as they are.
+            _ => continue,
+        };
+        cell.set_symbol(thick);
+        cell.set_style(Style::new().fg(ACTIVE).bold());
+    }
 }
 
 /// Mark what part of each pane is in view on its right border, unless all is.

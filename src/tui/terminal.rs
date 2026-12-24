@@ -7,14 +7,15 @@ use std::{
     ffi::OsString,
     io::{Write, stdin, stdout},
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use anyhow::Result;
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture},
+    event::{DisableFocusChange, DisableMouseCapture, EnableFocusChange, EnableMouseCapture},
     execute,
+    style::Print,
     terminal::{EnterAlternateScreen, enable_raw_mode},
 };
 use ratatui::DefaultTerminal;
@@ -27,7 +28,7 @@ use crate::launchd::{
     launchctl::Runner,
 };
 
-use super::app::{EditRequest, Msg, Paged};
+use super::app::{Divider, EditRequest, Msg, Paged};
 
 /// A pager that ends this quickly probably left something to read.
 const GLANCE: Duration = Duration::from_millis(500);
@@ -38,16 +39,38 @@ pub fn start() -> Result<DefaultTerminal> {
     let terminal = ratatui::try_init()?;
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        let _ = execute!(stdout(), DisableMouseCapture);
+        stop_reports();
         hook(info);
     }));
-    execute!(stdout(), EnableMouseCapture)?;
+    execute!(stdout(), EnableMouseCapture, EnableFocusChange)?;
     Ok(terminal)
 }
 
-pub fn give_back() {
+/// Give the mouse cursor the shape for dragging this, or the usual one again.
+/// Terminals that can't do this ignore it.
+pub fn show_resizing(divider: Option<Divider>) {
+    static SHOWN: Mutex<Option<Divider>> = Mutex::new(None);
+    let mut shown = SHOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if *shown != divider {
+        *shown = divider;
+        let shape = match divider {
+            Some(Divider::List) => "ew-resize",
+            Some(Divider::Details) => "ns-resize",
+            None => "default",
+        };
+        let _ = execute!(stdout(), Print(format_args!("\x1b]22;{shape}\x1b\\")));
+    }
+}
+
+fn stop_reports() {
+    // First, as some terminals pick a cursor when they stop reporting the mouse.
+    show_resizing(None);
     // Nothing useful can be done if the terminal is gone.
-    let _ = execute!(stdout(), DisableMouseCapture);
+    let _ = execute!(stdout(), DisableFocusChange, DisableMouseCapture);
+}
+
+pub fn give_back() {
+    stop_reports();
     ratatui::restore();
 }
 
@@ -171,7 +194,12 @@ async fn pause() {
 
 fn take_back(terminal: &mut DefaultTerminal) -> Result<()> {
     enable_raw_mode()?;
-    execute!(stdout(), EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(
+        stdout(),
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableFocusChange
+    )?;
     terminal.clear()?;
     Ok(())
 }

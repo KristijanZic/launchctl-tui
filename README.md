@@ -56,9 +56,11 @@ The ones to know:
 
 The mouse works too: click to select, click a value in the details to copy it,
 and drag over the log to copy text. The wheel scrolls without changing the
-selected service. To use your terminal's own selection, hold
-the key it uses to bypass mouse reporting (Option in iTerm2, Fn in Terminal,
-Shift in most others).
+selected service. Drag the borders between panes to resize them;
+their sizes are kept for the next time.
+
+To use your terminal's own selection, hold the key it uses to bypass mouse
+reporting (Option in iTerm2, Fn in Terminal, Shift in most others).
 
 ## What it does to your system
 
@@ -70,6 +72,9 @@ Shift in most others).
   but not changed.
 - You edit a copy of a plist. It replaces the original only once `plutil`
   accepts it and you confirm.
+- The sizes of the panes are kept in
+  `~/.local/state/launchctl-tui/layout.json`, or under `$XDG_STATE_HOME`.
+  Delete that file to go back to the usual sizes.
 
 ## Develop
 

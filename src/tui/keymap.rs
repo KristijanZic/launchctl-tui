@@ -419,10 +419,11 @@ pub const BINDINGS: &[Binding] = &[
 ];
 
 /// What the mouse does, for the list of keybinds.
-pub const MOUSE: [(&str, &str); 4] = [
+pub const MOUSE: [(&str, &str); 5] = [
     ("click", "select a service, pane, tab or choice"),
     ("click", "copy a value in the details"),
     ("drag", "copy text from the log"),
+    ("drag", "resize panes by the borders between them"),
     ("wheel", "scroll what is under the pointer"),
 ];
 

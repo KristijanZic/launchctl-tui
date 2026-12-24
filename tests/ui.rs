@@ -17,8 +17,9 @@ use launchctl_tui::{
         plist::read_text,
     },
     tui::{
-        app::{App, EditRequest, Effect, Msg, Paged, Pane},
+        app::{App, Divider, EditRequest, Effect, Msg, Paged, Pane},
         keymap::{BINDINGS, Command},
+        layout::{self, Layout, Share},
         modal::{Help, Modal},
         ui,
     },
@@ -1637,5 +1638,292 @@ async fn the_highlight_has_room_around_the_text() {
                 assert_eq!(reversed, index == app.cursor - app.areas.first_row);
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn dragging_its_border_resizes_the_list() {
+    let left = MouseButton::Left;
+    let mut app = app_on("com.example.hotkeys").await;
+    press(&mut app, KeyCode::Char('3'));
+    let width = |app: &mut App, screen: u16| {
+        draw(app, screen, 30);
+        let (list, details, logs) = (app.areas.list, app.areas.details, app.areas.logs);
+        assert_eq!((details.x, logs.x), (list.right(), list.right()));
+        assert_eq!(details.right(), screen);
+        list.width
+    };
+    assert_eq!(width(&mut app, 120), 60);
+    // Either of the two borders will do, and the grabbed one follows the mouse.
+    for (grab, to, expected) in [(59, 79, 80), (80, 45, 45), (44, 44, 45)] {
+        mouse(&mut app, MouseEventKind::Down(left), grab, 10);
+        mouse(&mut app, MouseEventKind::Drag(left), 70, 12);
+        mouse(&mut app, MouseEventKind::Drag(left), to, 25);
+        assert_eq!(width(&mut app, 120), expected);
+        mouse(&mut app, MouseEventKind::Up(left), to, 25);
+        // Nothing follows the mouse any more.
+        mouse(&mut app, MouseEventKind::Drag(left), 100, 5);
+        assert_eq!(width(&mut app, 120), expected);
+    }
+    assert_eq!(app.focus, Pane::Logs, "resizing isn't a click on a pane");
+    assert_eq!(selected(&app), "com.example.hotkeys");
+
+    // It keeps its share of a wider screen, and comes back exactly.
+    assert_eq!(width(&mut app, 240), 90);
+    draw(&mut app, 80, 30);
+    assert_eq!(width(&mut app, 120), 45);
+
+    // Neither side can disappear.
+    for (to, expected) in [(0, 30), (119, 90)] {
+        let border = app.areas.list.right() - 1;
+        mouse(&mut app, MouseEventKind::Down(left), border, 10);
+        mouse(&mut app, MouseEventKind::Drag(left), to, 10);
+        mouse(&mut app, MouseEventKind::Up(left), to, 10);
+        assert_eq!(width(&mut app, 120), expected);
+    }
+
+    // With the panes stacked there is nothing to drag, so it's a click.
+    draw(&mut app, 80, 30);
+    let list = app.areas.list;
+    mouse(&mut app, MouseEventKind::Down(left), list.right() - 1, 3);
+    assert_eq!(app.focus, Pane::List);
+}
+
+#[tokio::test]
+async fn the_border_shows_that_it_can_be_dragged() {
+    let left = MouseButton::Left;
+    let mut app = app_on("com.example.hotkeys").await;
+    // The two borders from top to bottom, if they are highlighted.
+    let highlight = |app: &mut App| {
+        let terminal = draw(app, 120, 30);
+        app.dirty = false;
+        let buffer = terminal.backend().buffer();
+        let x = app.areas.list.right() - 1;
+        let cells = |x| (0..29).map(move |y| &buffer[(x, y)]);
+        let thick = cells(x).any(|cell| cell.symbol() == "┒");
+        assert_eq!(thick, app.at_divider().is_some());
+        for cell in cells(x).chain(cells(x + 1)).filter(|_| thick) {
+            assert_eq!(cell.fg, Color::Green);
+            assert!("┃▐┒┚┨┎┖┠".contains(cell.symbol()), "{}", cell.symbol());
+        }
+        thick
+    };
+    let moved = MouseEventKind::Moved;
+    assert!(!highlight(&mut app));
+    mouse(&mut app, moved, 30, 10);
+    assert!(!app.dirty, "nothing to redraw");
+    for (x, expected) in [(58, false), (59, true), (60, true), (61, false)] {
+        mouse(&mut app, moved, x, 10);
+        assert_eq!(highlight(&mut app), expected, "{x}");
+    }
+
+    // It stays while dragging, even where the border can't follow.
+    mouse(&mut app, MouseEventKind::Down(left), 59, 10);
+    mouse(&mut app, MouseEventKind::Drag(left), 5, 10);
+    assert!(highlight(&mut app));
+    mouse(&mut app, MouseEventKind::Up(left), 5, 10);
+    assert!(app.dirty && !highlight(&mut app));
+
+    // A search box joins the border, and a popup covers it.
+    type_text(&mut app, "/hot");
+    mouse(&mut app, moved, 29, 10);
+    assert!(highlight(&mut app));
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('?'));
+    assert!(!highlight(&mut app));
+    press(&mut app, KeyCode::Esc);
+    assert!(highlight(&mut app));
+
+    // The mouse may have left the window along with the focus.
+    app.update(Msg::FocusLost);
+    assert!(app.dirty && !highlight(&mut app));
+
+    // A release that wasn't reported doesn't leave it stuck to the mouse.
+    mouse(&mut app, MouseEventKind::Down(left), 29, 10);
+    mouse(&mut app, moved, 80, 10);
+    assert!(!highlight(&mut app));
+    mouse(&mut app, MouseEventKind::Drag(left), 90, 10);
+    highlight(&mut app);
+    assert_eq!(app.areas.list.width, 30);
+}
+
+#[tokio::test]
+async fn dragging_between_the_details_and_logs_resizes_them() {
+    let left = MouseButton::Left;
+    // Beside the list, and below it.
+    for (width, height, total) in [(120, 41, 40), (80, 37, 24)] {
+        let mut app = app_on("com.example.hotkeys").await;
+        let size = |app: &mut App, height: u16| {
+            draw(app, width, height);
+            let (details, logs) = (app.areas.details, app.areas.logs);
+            assert_eq!(logs.y, details.bottom());
+            assert_eq!(logs.bottom(), height - 1);
+            details.height
+        };
+        assert_eq!(size(&mut app, height), total / 2);
+        let list = app.areas.list;
+        let x = app.areas.details.x + 20;
+        let mut drag = |by: i16, off: u16| {
+            size(&mut app, height);
+            let from = app.areas.details.bottom() - 1 + off;
+            mouse(&mut app, MouseEventKind::Down(left), x, from);
+            let to = from.saturating_add_signed(by);
+            mouse(&mut app, MouseEventKind::Drag(left), x, to);
+            assert_eq!(app.at_divider(), Some(Divider::Details));
+            mouse(&mut app, MouseEventKind::Up(left), x, to);
+            assert_eq!(app.focus, Pane::List, "it wasn't a click");
+            size(&mut app, height)
+        };
+        assert_eq!(drag(4, 0), total / 2 + 4);
+        assert_eq!(drag(-6, 1), total / 2 - 2);
+        // Neither can disappear.
+        assert_eq!(drag(-100, 0), 5);
+        assert_eq!(drag(100, 0), total - 5);
+        assert_eq!(app.areas.list, list);
+        // They keep their share, even where there is hardly any room.
+        if width == 120 {
+            assert_eq!(size(&mut app, 81), 70);
+            assert_eq!(size(&mut app, 7), 3);
+            assert_eq!(size(&mut app, height), 35);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_line_between_details_and_logs_is_highlighted() {
+    let left = MouseButton::Left;
+    let mut app = app_on("com.example.hotkeys").await;
+    draw(&mut app, 120, 30);
+    let (details, logs) = (app.areas.details, app.areas.logs);
+    let text = |app: &mut App, y: u16| {
+        let terminal = draw(app, 120, 30);
+        let buffer = terminal.backend().buffer();
+        let row = (details.x..details.right()).map(|x| buffer[(x, y)].symbol());
+        row.collect::<String>()
+    };
+    let title = text(&mut app, logs.y);
+    for y in [logs.y - 1, logs.y] {
+        mouse(&mut app, MouseEventKind::Moved, details.x + 30, y);
+        assert_eq!(app.at_divider(), Some(Divider::Details));
+        let above = text(&mut app, logs.y - 1);
+        assert!(above.starts_with("┕━") && above.ends_with("━┙"), "{above}");
+        let below = text(&mut app, logs.y);
+        assert!(below.starts_with("┍━[3]━Logs"), "{below}");
+        assert!(below.ends_with("━┑"), "{below}");
+        let thin = below.replace('━', "─").replace('┍', "╭").replace('┑', "╮");
+        assert_eq!(thin, title, "only the line changes");
+    }
+    // Where the dividers meet, the one beside the list wins.
+    mouse(&mut app, MouseEventKind::Moved, details.x, logs.y);
+    assert_eq!(app.at_divider(), Some(Divider::List));
+    for y in [logs.y - 2, logs.y + 1] {
+        mouse(&mut app, MouseEventKind::Moved, details.x + 30, y);
+        assert_eq!(app.at_divider(), None);
+    }
+
+    // The tabs on it can still be clicked.
+    let tab = app.areas.log_tabs[1];
+    assert_eq!(tab.y, logs.y);
+    assert_eq!(app.logs.choice, 0);
+    mouse(&mut app, MouseEventKind::Down(left), tab.x, tab.y);
+    mouse(&mut app, MouseEventKind::Up(left), tab.x, tab.y);
+    assert_eq!((app.focus, app.logs.choice), (Pane::Logs, 1));
+}
+
+#[tokio::test]
+async fn pane_sizes_outlast_the_app() {
+    let left = MouseButton::Left;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("not/there/yet/layout.json");
+    assert_eq!(Layout::load(&path), Layout::default());
+
+    let mut app = app_on("com.example.hotkeys").await;
+    let sizes = |app: &mut App| {
+        draw(app, 120, 41);
+        (app.areas.list.width, app.areas.details.height)
+    };
+    assert_eq!(sizes(&mut app), (60, 20));
+    // Only the end of a drag saves, and a click doesn't.
+    for (from, to, saves) in [
+        ((59, 5), (44, 5), true),
+        ((80, 19), (80, 27), true),
+        ((44, 5), (44, 5), false),
+    ] {
+        mouse(&mut app, MouseEventKind::Down(left), from.0, from.1);
+        if saves {
+            let effects = mouse(&mut app, MouseEventKind::Drag(left), to.0, to.1);
+            assert!(effects.is_empty());
+        }
+        let effects = mouse(&mut app, MouseEventKind::Up(left), to.0, to.1);
+        let saved = effects.iter().find_map(|effect| match effect {
+            Effect::SaveLayout(layout) => Some(*layout),
+            _ => None,
+        });
+        assert_eq!(saved.is_some(), saves);
+        if let Some(layout) = saved {
+            layout.save(&path).unwrap();
+        }
+        sizes(&mut app);
+    }
+
+    let mut next = app_on("com.example.hotkeys").await;
+    next.restore(Layout::load(&path));
+    assert_eq!(sizes(&mut next), (45, 28));
+    let files = std::fs::read_dir(path.parent().unwrap()).unwrap();
+    assert_eq!(files.count(), 1, "nothing else is left behind");
+
+    // Whatever is in the file, the panes can be drawn.
+    for (json, expected) in [
+        ("", (60, 20)),
+        ("{\"list_width\": 7}", (60, 20)),
+        ("{\"list_width\": {\"size\": 65535, \"of\": 0}}", (90, 20)),
+        ("{\"details_height\": {\"size\": 0, \"of\": 9}}", (60, 5)),
+    ] {
+        std::fs::write(&path, json).unwrap();
+        next.restore(Layout::load(&path));
+        assert_eq!(sizes(&mut next), expected, "{json}");
+    }
+    let share = Share { size: 1, of: 3 };
+    assert_eq!(share.out_of(1, 30), 0);
+}
+
+#[test]
+fn the_layout_is_kept_with_other_state() {
+    let file = |state: Option<&str>| layout::file("/home".as_ref(), state.map(Into::into));
+    let usual = Path::new("/home/.local/state/launchctl-tui/layout.json");
+    assert_eq!(file(None), usual);
+    assert_eq!(file(Some("")), usual);
+    assert_eq!(file(Some("relative")), usual);
+    let other = Path::new("/state/launchctl-tui/layout.json");
+    assert_eq!(file(Some("/state")), other);
+}
+
+#[tokio::test]
+async fn pane_sizes_are_saved_however_a_drag_ends() {
+    let left = MouseButton::Left;
+    let q = || Msg::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE));
+    let moved = || {
+        Msg::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 44,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        })
+    };
+    // Terminals may report movement first, or no release at all.
+    for end in [moved(), q(), Msg::Quit] {
+        let mut app = app_on("com.example.hotkeys").await;
+        draw(&mut app, 120, 41);
+        mouse(&mut app, MouseEventKind::Down(left), 59, 5);
+        assert!(mouse(&mut app, MouseEventKind::Drag(left), 44, 5).is_empty());
+        let name = format!("{end:?}");
+        let effects = app.update(end);
+        let saves = |effects: &[Effect]| {
+            let mut effects = effects.iter();
+            effects.any(|effect| matches!(effect, Effect::SaveLayout(_)))
+        };
+        assert!(saves(&effects), "{name}");
+        // Once is enough.
+        assert!(!saves(&mouse(&mut app, MouseEventKind::Up(left), 44, 5)));
     }
 }

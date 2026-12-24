@@ -22,6 +22,7 @@ use crate::{
     },
 };
 
+use super::layout::{LEAST_HEIGHT, LEAST_WIDTH, Layout, Share};
 use super::{
     input,
     keymap::{self, Command},
@@ -33,6 +34,8 @@ use super::{
 pub enum Msg {
     Key(KeyEvent),
     Mouse(MouseEvent),
+    /// The terminal lost the focus. It doesn't tell when the mouse leaves it.
+    FocusLost,
     Resize,
     Snapshot(Snapshot),
     Inspected(ServiceId, Box<Result<Inspection, String>>),
@@ -64,6 +67,8 @@ pub enum Effect {
     Page(Paged),
     /// Put text on the clipboard.
     Copy(String),
+    /// Keep the sizes of the panes for the next run.
+    SaveLayout(Layout),
 }
 
 #[derive(Debug)]
@@ -102,10 +107,33 @@ pub struct Row {
     pub matched: Vec<u32>,
 }
 
+/// A line between panes that can be dragged. It is made of two borders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Divider {
+    /// Between the list and the panes beside it.
+    List,
+    /// Between the details and the logs below them.
+    Details,
+}
+
+/// A mouse button held on a divider.
+#[derive(Debug)]
+struct Grab {
+    divider: Divider,
+    /// Which of the two borders is held: 0 or 1.
+    off: u16,
+    /// Without any movement it is just a click.
+    moved: bool,
+}
+
 /// Where things are on screen, as of the last draw. Used to make sense of
 /// mouse events.
 #[derive(Debug, Default)]
 pub struct Areas {
+    /// All the panes, if the list is beside the others.
+    pub side_by_side: Option<Rect>,
+    /// The details and the logs together, if both are shown.
+    pub stacked: Option<Rect>,
     pub list: Rect,
     /// The list's rows, without its border and header.
     pub rows: Rect,
@@ -142,6 +170,12 @@ pub struct App {
     /// States to list. Empty means all of them.
     pub filters: Vec<Filter>,
     pub areas: Areas,
+    layout: Layout,
+    /// The layout in the file.
+    saved_layout: Layout,
+    /// Where the mouse was last seen.
+    pointer: Option<Position>,
+    resizing: Option<Grab>,
     /// Bring the selected row into view on the next draw. Off after using the
     /// wheel, which may leave the selection out of sight.
     pub reveal: bool,
@@ -183,6 +217,10 @@ impl App {
                 .filter(|source| cli.all || !source.hidden_by_default())
                 .collect(),
             areas: Areas::default(),
+            layout: Layout::default(),
+            saved_layout: Layout::default(),
+            pointer: None,
+            resizing: None,
             reveal: true,
             filters: cli.filter.clone(),
             details: None,
@@ -221,6 +259,12 @@ impl App {
         (self.selected()?.plist.as_ref()?.path == *path).then_some(text)
     }
 
+    /// Use the layout of an earlier run.
+    pub fn restore(&mut self, layout: Layout) {
+        self.layout = layout;
+        self.saved_layout = layout;
+    }
+
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
         let before = self.selected_id();
         let mut effects = self.apply(msg);
@@ -236,6 +280,12 @@ impl App {
         // The log to follow depends on the selection, the plist and launchd's
         // answer, so check it after every change instead of at each cause.
         effects.extend(self.follow_log());
+        // Not every terminal reports the end of a drag as one would expect, so
+        // this goes by what changed.
+        if self.layout != self.saved_layout && (self.resizing.is_none() || self.quit) {
+            self.saved_layout = self.layout;
+            effects.push(Effect::SaveLayout(self.layout));
+        }
         effects
     }
 
@@ -250,7 +300,18 @@ impl App {
                     self.key(key)
                 }
             }
-            Msg::Mouse(event) => self.mouse(event).into_iter().collect(),
+            Msg::Mouse(event) => {
+                let before = self.at_divider();
+                self.pointer = Some(Position::new(event.column, event.row));
+                let effect = self.mouse(event);
+                self.dirty |= self.at_divider() != before;
+                effect.into_iter().collect()
+            }
+            Msg::FocusLost => {
+                self.dirty |= self.at_divider().is_some();
+                self.pointer = None;
+                Vec::new()
+            }
             Msg::Resize => {
                 self.dirty = true;
                 Vec::new()
@@ -705,10 +766,33 @@ impl App {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.dirty = true;
                 self.toast = None;
-                return match self.modal.take() {
-                    Some(modal) => self.click_modal(modal, at),
-                    None => self.click(at),
-                };
+                if let Some(modal) = self.modal.take() {
+                    return self.click_modal(modal, at);
+                }
+                self.resizing = self.grab(at).map(|(divider, off)| Grab {
+                    divider,
+                    off,
+                    moved: false,
+                });
+                if self.resizing.is_some() {
+                    return None;
+                }
+                return self.click(at);
+            }
+            // No button is down, even if the terminal didn't report its release.
+            MouseEventKind::Moved => {
+                self.resizing = None;
+                return None;
+            }
+            MouseEventKind::Drag(MouseButton::Left) if self.resizing.is_some() => {
+                self.resize(at);
+                return None;
+            }
+            MouseEventKind::Up(MouseButton::Left) if self.resizing.is_some() => {
+                // Titles and tabs are on these borders too.
+                let clicked = self.resizing.take().is_some_and(|grab| !grab.moved);
+                self.dirty |= clicked;
+                return if clicked { self.click(at) } else { None };
             }
             MouseEventKind::Drag(MouseButton::Left) => {
                 self.dirty |= self.logs.drag(self.areas.log_text, at);
@@ -737,6 +821,101 @@ impl App {
             }
         }
         None
+    }
+
+    /// The divider that the mouse is dragging, or could start to.
+    pub fn at_divider(&self) -> Option<Divider> {
+        match &self.resizing {
+            Some(grab) => self.both_sides(grab.divider).map(|_| grab.divider),
+            None if self.modal.is_some() => None,
+            None => self.grab(self.pointer?).map(|(divider, _)| divider),
+        }
+    }
+
+    /// The panes on both sides of a divider, if it is on screen.
+    fn both_sides(&self, divider: Divider) -> Option<Rect> {
+        match divider {
+            Divider::List => self.areas.side_by_side,
+            Divider::Details => self.areas.stacked,
+        }
+    }
+
+    /// The two borders that make up a divider, if it is on screen.
+    pub fn borders(&self, divider: Divider) -> Option<Rect> {
+        let all = self.both_sides(divider)?;
+        let borders = match divider {
+            Divider::List => Rect {
+                x: self.areas.list.right().saturating_sub(1),
+                width: 2,
+                ..all
+            },
+            Divider::Details => Rect {
+                y: self.areas.details.bottom().saturating_sub(1),
+                height: 2,
+                ..all
+            },
+        };
+        Some(borders.intersection(all))
+    }
+
+    /// The divider at this position, and which of its two borders is there.
+    fn grab(&self, at: Position) -> Option<(Divider, u16)> {
+        [Divider::List, Divider::Details]
+            .into_iter()
+            .find_map(|divider| {
+                let borders = self.borders(divider).filter(|area| area.contains(at))?;
+                let off = match divider {
+                    Divider::List => at.x - borders.x,
+                    Divider::Details => at.y - borders.y,
+                };
+                Some((divider, off))
+            })
+    }
+
+    fn resize(&mut self, at: Position) {
+        let Some(grab) = &mut self.resizing else {
+            return;
+        };
+        grab.moved = true;
+        let (divider, off) = (grab.divider, grab.off);
+        let Some(all) = self.both_sides(divider) else {
+            return;
+        };
+        let (to, start, of, least, share) = match divider {
+            Divider::List => (
+                at.x,
+                all.x,
+                all.width,
+                LEAST_WIDTH,
+                &mut self.layout.list_width,
+            ),
+            Divider::Details => (
+                at.y,
+                all.y,
+                all.height,
+                LEAST_HEIGHT,
+                &mut self.layout.details_height,
+            ),
+        };
+        let size = (to + 1).saturating_sub(off + start);
+        let size = Share { size, of }.out_of(of, least);
+        let new = Some(Share { size, of });
+        self.dirty |= *share != new;
+        *share = new;
+    }
+
+    /// How wide to draw the list beside the other panes.
+    pub fn list_width(&self, all: u16) -> u16 {
+        let half = Share { size: 1, of: 2 };
+        self.layout
+            .list_width
+            .unwrap_or(half)
+            .out_of(all, LEAST_WIDTH)
+    }
+
+    /// How high to draw the details above the logs, once that was chosen.
+    pub fn details_height(&self, all: u16) -> Option<u16> {
+        Some(self.layout.details_height?.out_of(all, LEAST_HEIGHT))
     }
 
     fn pane_at(&self, at: Position) -> Option<Pane> {

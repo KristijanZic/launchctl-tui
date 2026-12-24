@@ -19,6 +19,7 @@ async fn main() -> Result<()> {
     let tools = Tools {
         log: program("DEMO_LOG"),
         clipboard: program("DEMO_CLIPBOARD"),
+        layout: std::env::var_os("DEMO_LAYOUT").map(Into::into),
     };
     tui::run(
         common::launchd(common::Fake::default()),
