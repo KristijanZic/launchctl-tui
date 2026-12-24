@@ -2,8 +2,8 @@
   <img src="assets/logo.svg" alt="launchctl-tui" width="600">
 </h1>
 
-A keyboard-driven terminal UI for macOS launchd services: see what is running,
-read plists and logs, and start, stop, load or edit services without
+A fast and simple TUI for macOS launchd services: see what is running,
+read plists and logs, start, stop, load or edit services without
 remembering `launchctl` syntax. Inspired by
 [systemctl-tui](https://github.com/rgwood/systemctl-tui).
 
