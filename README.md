@@ -9,13 +9,38 @@ remembering `launchctl` syntax. Inspired by
 
 ## Install
 
-With Nix:
+You need a Mac; the Nix package is for Apple silicon.
+
+Try it with Nix, without installing it:
 
 ```sh
-nix run .
+nix run https://github.com/KristijanZic/launchctl-tui
 ```
 
-With Cargo:
+To install it with home-manager or nix-darwin, add it to the inputs of your
+flake:
+
+```nix
+inputs.launchctl-tui.url = "https://github.com/KristijanZic/launchctl-tui";
+```
+
+Then add the overlay and the package to your configuration, where `inputs` has
+to be passed to your modules with `extraSpecialArgs` or `specialArgs`:
+
+```nix
+{ inputs, pkgs, ... }:
+{
+  nixpkgs.overlays = [ inputs.launchctl-tui.overlays.default ];
+
+  home.packages = [ pkgs.launchctl-tui ]; # home-manager
+  # environment.systemPackages = [ pkgs.launchctl-tui ]; # nix-darwin
+}
+```
+
+If home-manager uses `useGlobalPkgs`, set the overlay in your nix-darwin
+configuration instead.
+
+From a copy of the source, with Cargo:
 
 ```sh
 cargo install --path .

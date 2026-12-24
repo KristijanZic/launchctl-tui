@@ -1,5 +1,5 @@
 {
-  description = "Rust development environment";
+  description = "A terminal UI for macOS launchd services";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -23,7 +23,14 @@
       fenix,
       ...
     }:
-    flake-utils.lib.eachDefaultSystem (
+    {
+      # For `pkgs.launchctl-tui`, built with this flake's own toolchain.
+      overlays.default = final: _prev: {
+        launchctl-tui = self.packages.${final.stdenv.hostPlatform.system}.default;
+      };
+    }
+    # launchd only exists on macOS, and nixpkgs no longer supports Intel Macs.
+    // flake-utils.lib.eachSystem [ "aarch64-darwin" ] (
       system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
@@ -94,6 +101,13 @@
             nativeBuildInputs = (commonArgs.nativeBuildInputs or [ ]) ++ [
             ];
 
+            meta = {
+              description = "A terminal UI for macOS launchd services";
+              homepage = "https://github.com/KristijanZic/launchctl-tui";
+              license = lib.licenses.mit;
+              mainProgram = "launchctl-tui";
+              platforms = lib.platforms.darwin;
+            };
           }
         );
       in
