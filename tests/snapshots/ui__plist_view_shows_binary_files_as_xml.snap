@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 120, 50).backend()"
 ---
-"╭─[1]─Services 2/16─/example.off───────────────────────────╮╭─[2]─Details - Plist──────────────────────────────────────╮"
+"╭─[1]─Services 2/16────────────────────────────────────────╮╭─[2]─Details - Plist──────────────────────────────────────╮"
 "│  Label                               Dom         PID Exit││Binary plist, shown as XML                                │"
 "│◌ com.example.off                     gui  off      -    -││<?xml version="1.0" encoding="UTF-8"?>                    │"
 "│◌ com.example.background-off          user          -    -││<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http│"
@@ -48,7 +48,7 @@ expression: "draw(&mut app, 120, 50).backend()"
 "│                                                          ││                                                          │"
 "│                                                          ││                                                          │"
 "│                                                          ││                                                          │"
-"│                                                          ││                                                          │"
-"│                                                          ││                                                          │"
+"├──────────────────────────────────────────────────────────┤│                                                          │"
+"│Search: example.off                                       ││                                                          │"
 "╰───────────────────────────────────────────────────1 of 2─╯╰──────────────────────────────────────────────────────────╯"
 " Move: j/k | Actions: Enter | Search: / | Filter: f | Apple: a | Quit: q | Keybinds: ?                                  "

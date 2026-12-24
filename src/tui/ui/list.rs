@@ -11,7 +11,7 @@ use crate::{
     tui::app::{App, Pane},
 };
 
-use super::{active, pane, state_glyph};
+use super::{active, draw_search, pane, state_glyph};
 
 /// Below this width only the most useful columns are shown.
 const COMPACT: u16 = 44;
@@ -24,6 +24,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.areas.list = area;
+    let inner = draw_search(frame, area, inner, app, Pane::List);
 
     let [header, body] =
         Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
@@ -118,11 +119,6 @@ fn title(app: &App) -> Vec<Vec<Span<'static>>> {
     let usual = app.sources.iter().filter(|source| default(source)).count();
     if usual < Source::ALL.iter().filter(|source| default(source)).count() {
         parts.push(vec!["some sources".into()]);
-    }
-    if app.searching {
-        parts.push(vec![format!("/{}▏", app.query).into()]);
-    } else if !app.query.is_empty() {
-        parts.push(vec![format!("/{}", app.query).into()]);
     }
     parts
 }

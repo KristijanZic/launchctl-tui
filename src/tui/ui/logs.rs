@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    pane, tab_areas, tabs,
+    draw_search, pane, tab_areas, tabs,
     wrap::{self, breaks},
 };
 
@@ -43,13 +43,15 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         pane(3, vec![title], focused).title_top(Line::from(status).dark_gray().right_aligned());
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let inner = draw_search(frame, area, inner, app, Pane::Logs);
+    let logs = &mut app.logs;
     logs.height = usize::from(inner.height).max(1);
     logs.rows.clear();
     if inner.is_empty() {
         return;
     }
 
-    if logs.lines.is_empty() {
+    if logs.count() == 0 {
         logs.shown = 0..0;
         let message = Paragraph::new(empty_message(logs))
             .wrap(Wrap { trim: true })
@@ -67,7 +69,7 @@ type Laid = (LogRow, Line<'static>);
 
 /// Lay out only the lines that fit, and note which ones they are.
 fn visible(logs: &mut LogView, width: usize) -> Vec<Laid> {
-    let count = logs.lines.len();
+    let count = logs.count();
     if !logs.follow {
         let top = logs.top.min(count - 1);
         let mut rows = Vec::new();
@@ -103,7 +105,7 @@ fn visible(logs: &mut LogView, width: usize) -> Vec<Laid> {
 }
 
 fn layout(logs: &LogView, index: usize, width: usize) -> Vec<Laid> {
-    let line = &logs.lines[index];
+    let line = logs.line(index);
     let base = match line.level {
         Level::Normal => Style::new(),
         Level::Quiet => Style::new().dim(),
@@ -118,6 +120,7 @@ fn layout(logs: &LogView, index: usize, width: usize) -> Vec<Laid> {
     // Style runs count bytes of the text alone.
     let mut byte = 0;
     let selected = logs.selected();
+    let matched = logs.matched(line);
     let chars: Vec<(char, Style)> = full_text(line)
         .enumerate()
         .map(|(position, c)| {
@@ -129,6 +132,9 @@ fn layout(logs: &LogView, index: usize, width: usize) -> Vec<Laid> {
                     _ => base,
                 };
                 byte += c.len_utf8();
+            }
+            if matched.iter().any(|range| range.contains(&position)) {
+                style = style.cyan().bold().underlined();
             }
             let spot = (index, position);
             if selected.is_some_and(|(from, to)| from <= spot && spot <= to) {
@@ -169,6 +175,9 @@ fn convert(style: &logs::Style) -> Style {
 }
 
 fn empty_message(logs: &LogView) -> String {
+    if !logs.lines.is_empty() {
+        return "No lines match. Press Esc to clear.".into();
+    }
     match (logs.target(), &logs.problem) {
         (None, _) => "No service selected.".into(),
         (_, Some(problem)) => problem.clone(),

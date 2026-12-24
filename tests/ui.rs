@@ -1098,7 +1098,7 @@ async fn the_footer_always_leads_to_the_keybinds() {
     press(&mut app, KeyCode::Char('3'));
     assert_eq!(
         footer(&mut app, 120),
-        "Move: j/k | Tabs: [/] | Follow: F | Pager: o | Copy path: Y | Quit: q | Keybinds: ?"
+        "Move: j/k | Tabs: [/] | Search: / | Follow: F | Pager: o | Copy path: Y | Quit: q | Keybinds: ?"
     );
     for key in ['1', '2', '3'] {
         press(&mut app, KeyCode::Char(key));
@@ -1410,4 +1410,133 @@ async fn the_highlight_in_popups_spans_the_whole_row() {
             }
         }
     }
+}
+
+/// An app following a log of `lines`, with the logs focused.
+async fn app_on_log(lines: std::ops::Range<usize>) -> (App, u64) {
+    let mut app = app_on_hotkeys().await;
+    let generation = generation(&mut app);
+    app.update(Msg::Log(generation, numbered(lines)));
+    press(&mut app, KeyCode::Char('3'));
+    (app, generation)
+}
+
+/// The log's lines in view.
+fn log_lines(app: &mut App) -> Vec<String> {
+    draw(app, 120, 30);
+    let rows = app.logs.rows.iter();
+    rows.map(|row| app.logs.line(row.line).text.text.clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_logs_have_their_own_search() {
+    let (mut app, generation) = app_on_log(0..100).await;
+    let services = app.query.clone();
+    type_text(&mut app, "/7 LINE");
+    assert_eq!(app.query, services, "the services have their own");
+    let found = log_lines(&mut app);
+    assert!(found.iter().all(|line| line.contains('7')), "{found:?}");
+    assert_eq!(app.logs.count(), 19);
+    insta::assert_snapshot!(draw(&mut app, 100, 30).backend());
+
+    // New lines are searched as they arrive.
+    app.update(Msg::Log(generation, numbered(100..110)));
+    assert_eq!(app.logs.count(), 20);
+    assert_eq!(log_lines(&mut app).last().unwrap(), "line 107");
+
+    // Enter keeps the results, and the keys work again.
+    press(&mut app, KeyCode::Enter);
+    assert!(!app.logs.typing);
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(log_lines(&mut app)[0], "line 7");
+
+    // Esc clears this search only, staying around the same place.
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    let top = log_lines(&mut app)[0].clone();
+    press(&mut app, KeyCode::Esc);
+    assert_eq!(app.logs.count(), 110);
+    assert_eq!(app.focus, Pane::Logs);
+    assert_eq!(app.query, services);
+    assert_eq!(log_lines(&mut app)[0], top);
+}
+
+#[tokio::test]
+async fn a_log_search_survives_trimming_and_copying() {
+    let (mut app, generation) = app_on_log(0..MAX_LINES).await;
+    type_text(&mut app, "/99");
+    press(&mut app, KeyCode::Enter);
+    let before = app.logs.count();
+    // As many again push out every old line.
+    for start in (0..MAX_LINES).step_by(1000) {
+        let next = numbered(start..(start + 1000).min(MAX_LINES));
+        app.update(Msg::Log(generation, next));
+        assert!(log_lines(&mut app).iter().all(|line| line.contains("99")));
+    }
+    assert_eq!(app.logs.lines.len(), MAX_LINES);
+    assert_eq!(app.logs.count(), before);
+
+    // Dragging copies only what is shown.
+    let shown = log_lines(&mut app);
+    let area = app.areas.log_text;
+    let left = MouseButton::Left;
+    mouse(&mut app, MouseEventKind::Down(left), area.x, area.y);
+    mouse(
+        &mut app,
+        MouseEventKind::Drag(left),
+        area.right(),
+        area.y + 1,
+    );
+    let up = mouse(&mut app, MouseEventKind::Up(left), area.right(), area.y + 1);
+    assert_eq!(copied(&up), Some(shown[..2].join("\n").as_str()));
+}
+
+#[tokio::test]
+async fn searches_end_typing_when_leaving_the_pane() {
+    let (mut app, _) = app_on_log(0..100).await;
+    type_text(&mut app, "/zzz");
+    let screen = draw(&mut app, 120, 30).backend().to_string();
+    assert!(screen.contains("No lines match"), "{screen}");
+    let list = app.areas.rows;
+    click(&mut app, list);
+    assert!(!app.logs.typing);
+    // Keys are commands again, not text for the log's search.
+    press(&mut app, KeyCode::Char('?'));
+    assert!(matches!(app.modal, Some(Modal::Help(_))));
+    press(&mut app, KeyCode::Esc);
+    // Another log starts without a search.
+    assert_eq!(app.logs.query, "zzz");
+    press(&mut app, KeyCode::Char('t'));
+    assert_eq!(app.logs.query, "");
+}
+
+#[tokio::test]
+async fn search_boxes_fit_any_size() {
+    let (mut app, _) = app_on_log(0..100).await;
+    type_text(&mut app, "/a long text that will not fit in a small window");
+    press(&mut app, KeyCode::Char('1'));
+    for pane in ['3', '1'] {
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char(pane));
+        type_text(&mut app, "/a long text that will not fit in a small window");
+        for (width, height) in [(1, 1), (3, 3), (12, 5), (40, 15), (80, 12), (300, 90)] {
+            draw(&mut app, width, height);
+        }
+        // The end stays in view, where the typing happens.
+        let screen = draw(&mut app, 40, 15).backend().to_string();
+        assert!(screen.contains("small window▏"), "{screen}");
+    }
+}
+
+#[tokio::test]
+async fn searching_a_full_log_is_quick() {
+    let (mut app, _) = app_on_log(0..MAX_LINES).await;
+    type_text(&mut app, "/");
+    let start = std::time::Instant::now();
+    type_text(&mut app, "line 99");
+    let each = start.elapsed() / 7;
+    assert!(each.as_millis() < 500, "{each:?}");
 }

@@ -43,7 +43,8 @@ The ones to know:
 | `1` `2` `3` | go to the services, details or logs pane |
 | `[` `]` | previous, next tab of the current pane |
 | `Enter` | choose an action for the selected service |
-| `/`, `f`, `a` | search, filter, show Apple's services |
+| `/` | search the services or, from their pane, the logs |
+| `f`, `a` | filter the services, show Apple's |
 | `s` `x` `r` | start, stop, restart |
 | `b` `B` | load, unload |
 | `E` `D` | enable, disable |

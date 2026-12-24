@@ -74,19 +74,78 @@ fn draw_scrollbars(frame: &mut Frame, app: &App) {
             app.details_lines,
             false,
         ),
-        (Pane::Logs, app.areas.logs, log, logs.lines.len(), cut_off),
+        (Pane::Logs, app.areas.logs, log, logs.count(), cut_off),
     ] {
         // Panes that aren't on screen have no area.
+        let inside = area.height.saturating_sub(2);
+        let search = search_of(app, pane).map_or(0, |_| search_height(inside));
         let track = Rect::new(
             area.right().saturating_sub(1),
             area.y + 1,
             1,
-            area.height.saturating_sub(2),
+            inside - search,
         );
         if cut_off || view.start > 0 || view.end < total {
             draw_thumb(frame, track, view, total, border(app.focus == pane));
         }
     }
+}
+
+/// What a pane is searched for, and whether that is still being typed.
+fn search_of(app: &App, pane: Pane) -> Option<(&str, bool)> {
+    let (text, typing) = match pane {
+        Pane::List => (app.query.as_str(), app.searching),
+        Pane::Details => return None,
+        Pane::Logs => (app.logs.query.as_str(), app.logs.typing),
+    };
+    (typing || !text.is_empty()).then_some((text, typing))
+}
+
+/// Rows of a pane that its search box takes: a separator, if that leaves
+/// enough for the content, and the text.
+fn search_height(inside: u16) -> u16 {
+    match inside {
+        0..4 => inside.min(1),
+        _ => 2,
+    }
+}
+
+/// Draw a pane's search box, if it has one, and return what is left.
+fn draw_search(frame: &mut Frame, area: Rect, inner: Rect, app: &App, pane: Pane) -> Rect {
+    let Some((text, typing)) = search_of(app, pane) else {
+        return inner;
+    };
+    let height = search_height(inner.height);
+    if height == 0 {
+        return inner;
+    }
+    let style = border(app.focus == pane);
+    if height > 1 {
+        draw_separator(frame, area, inner.bottom() - 2, style);
+    }
+    let line = prompt("Search: ", text, typing, inner.width.into());
+    let place = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
+    frame.render_widget(line, place);
+    Rect {
+        height: inner.height - height,
+        ..inner
+    }
+}
+
+/// A line across a box, joined to its border.
+fn draw_separator(frame: &mut Frame, area: Rect, y: u16, style: Style) {
+    let line = "─".repeat(usize::from(area.width).saturating_sub(2));
+    let place = Rect::new(area.x, y, area.width, 1).intersection(area);
+    frame.render_widget(Line::styled(format!("├{line}┤"), style), place);
+}
+
+/// The text of a search box. Its end stays in view, where the typing happens.
+fn prompt(label: &'static str, text: &str, typing: bool, width: usize) -> Line<'static> {
+    let room = width.saturating_sub(label.len() + 1);
+    let skip = text.chars().count().saturating_sub(room);
+    let text: String = text.chars().skip(skip).collect();
+    let caret = if typing { "▏" } else { "" };
+    Line::from(vec![label.fg(ACTIVE), format!("{text}{caret}").into()])
 }
 
 /// Draw a scrollbar's thumb over the piece of border next to what scrolls.
@@ -131,7 +190,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     }
     let mut hints = if let Some(modal) = &app.modal {
         modal.hints()
-    } else if app.searching {
+    } else if app.searching || app.logs.typing {
         vec![("Keep results", "Enter"), ("Erase", "^U"), ("Clear", "Esc")]
     } else {
         keymap::hints(app.focus)

@@ -1,4 +1,5 @@
 pub mod app;
+mod input;
 pub mod keymap;
 pub mod logs;
 pub mod modal;

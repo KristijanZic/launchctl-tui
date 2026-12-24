@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 120, 24).backend()"
 ---
-"╭─[1]─Services 1/16─/hotkeys───────────────────────────────╮╭─[2]─Details - Plist──────────────────────────────────────╮"
+"╭─[1]─Services 1/16────────────────────────────────────────╮╭─[2]─Details - Plist──────────────────────────────────────╮"
 "│  Label                               Dom         PID Exit││Target      gui/501/com.example.hotkeys                   ▐"
 "│● com.example.hotkeys                 gui         812    -││State       ● running                                     ▐"
 "│                                                          ││PID         812                                           ▐"
@@ -22,7 +22,7 @@ expression: "draw(&mut app, 120, 24).backend()"
 "│                                                          ││                                                          │"
 "│                                                          ││                                                          │"
 "│                                                          ││                                                          │"
-"│                                                          ││                                                          │"
-"│                                                          ││                                                          │"
+"├──────────────────────────────────────────────────────────┤│                                                          │"
+"│Search: hotkeys                                           ││                                                          │"
 "╰───────────────────────────────────────────────────1 of 1─╯╰──────────────────────────────────────────────────────────╯"
 " Move: j/k | Actions: Enter | Search: / | Filter: f | Apple: a | Quit: q | Keybinds: ?                                  "

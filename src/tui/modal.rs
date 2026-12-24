@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crossterm::event::KeyCode;
+use crossterm::event::{KeyCode, KeyEvent};
 
 use crate::{
     cli::Filter,
@@ -14,7 +14,10 @@ use crate::{
     },
 };
 
-use super::keymap::{self, BINDINGS, Command, MOUSE};
+use super::{
+    input,
+    keymap::{self, BINDINGS, Command, MOUSE},
+};
 
 #[derive(Debug)]
 pub enum Modal {
@@ -194,21 +197,18 @@ impl Help {
     }
 
     /// Handle a key other than Esc while typing.
-    pub fn type_key(&mut self, key: KeyCode, ctrl: bool) {
+    pub fn type_key(&mut self, key: KeyEvent) {
         let filter = self.filter.get_or_insert_default();
-        match key {
-            KeyCode::Enter => {
-                self.typing = false;
-                // Nothing typed is nothing to keep.
-                if filter.is_empty() {
-                    self.clear_filter();
-                }
-                return;
+        if key.code == KeyCode::Enter {
+            self.typing = false;
+            // Nothing typed is nothing to keep.
+            if filter.is_empty() {
+                self.clear_filter();
             }
-            KeyCode::Char('u') if ctrl => filter.clear(),
-            KeyCode::Char(c) if !ctrl => filter.push(c),
-            KeyCode::Backspace => drop(filter.pop()),
-            _ => return,
+            return;
+        }
+        if !input::edit(filter, key) {
+            return;
         }
         let filter = filter.to_lowercase();
         let words: Vec<&str> = filter.split_whitespace().collect();

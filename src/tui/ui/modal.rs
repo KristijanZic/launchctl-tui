@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::{ACTIVE, active, draw_thumb, wrap::wrap};
+use super::{ACTIVE, active, draw_separator, draw_thumb, prompt, wrap::wrap};
 
 /// Widest text inside a box.
 const TEXT: u16 = 68;
@@ -112,11 +112,9 @@ impl Picker<'_> {
             && room + below <= inner
             && area.width > 4
         {
-            let line = "─".repeat(usize::from(area.width) - 2);
-            let line = Line::from(format!("├{line}┤")).fg(self.color);
-            let separator = Rect::new(area.x, area.y + 1 + cells(room), area.width, 1);
-            frame.render_widget(line, separator.intersection(area));
-            let text = Rect::new(area.x + 2, separator.y + 1, area.width - 4, 1);
+            let y = area.y + 1 + cells(room);
+            draw_separator(frame, area, y, Style::new().fg(self.color));
+            let text = Rect::new(area.x + 2, y + 1, area.width - 4, 1);
             frame.render_widget(footer, text.intersection(area));
         }
         if hidden > 0 {
@@ -223,13 +221,8 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     };
     let [list, _] = Layout::vertical([Constraint::Fill(1), Constraint::Length(below)]).areas(area);
     let footer = help.filter.as_ref().map(|filter| {
-        let prompt = "Filter ('@' for keybindings): ";
-        // Keep the end in view, where the typing happens.
-        let room = width.saturating_sub(prompt.len() + 1);
-        let skip = filter.chars().count().saturating_sub(room);
-        let shown: String = filter.chars().skip(skip).collect();
-        let caret = if help.typing { "▏" } else { "" };
-        Line::from(vec![prompt.cyan(), format!("{shown}{caret}").into()])
+        let label = "Filter ('@' for keybindings): ";
+        prompt(label, filter, help.typing, width)
     });
     let picker = Picker {
         title: "Keybinds",

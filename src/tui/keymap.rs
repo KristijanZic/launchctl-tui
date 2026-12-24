@@ -316,7 +316,7 @@ pub const BINDINGS: &[Binding] = &[
         Command::Search,
         &[(NONE, KeyCode::Char('/'))],
         "/",
-        "search by label",
+        "search services, or logs in their pane",
         Group::Find,
         Footer::In(Pane::List, "Search"),
     ),
@@ -477,7 +477,7 @@ impl Command {
                 "Opens a copy in $VISUAL or $EDITOR. It replaces the plist only if it is valid and you confirm."
             }
             Self::Search => {
-                "The letters you type don't have to be next to each other in the label. Enter keeps the results and Esc clears them."
+                "In the logs, finds loaded lines with every word you type. In the services, letters can be apart. Esc clears the search."
             }
             Self::Filters => {
                 "Lists only services in the states you check, such as failed or disabled, and from the sources you check."
@@ -517,6 +517,9 @@ pub fn hints(pane: Pane) -> Vec<(&'static str, &'static str)> {
     let mut hints = vec![("Move", "j/k")];
     if pane != Pane::List {
         hints.push(("Tabs", "[/]"));
+    }
+    if pane == Pane::Logs {
+        hints.push(("Search", keys_for(Command::Search)));
     }
     hints.extend(BINDINGS.iter().filter_map(|binding| match binding.footer {
         Footer::Always(name) => Some((name, binding.keys_text)),

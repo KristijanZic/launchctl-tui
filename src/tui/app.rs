@@ -23,6 +23,7 @@ use crate::{
 };
 
 use super::{
+    input,
     keymap::{self, Command},
     logs::LogView,
     modal::{Dialog, Filters, Help, Menu, Modal, Outcome, Toast},
@@ -223,6 +224,9 @@ impl App {
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
         let before = self.selected_id();
         let mut effects = self.apply(msg);
+        // Leaving a pane ends typing there, but keeps what was found.
+        self.searching &= self.focus == Pane::List;
+        self.logs.typing &= self.focus == Pane::Logs;
         if self.selected_id() != before {
             self.details_scroll = 0;
             self.logs.choice = 0;
@@ -328,7 +332,12 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        if self.searching && self.edit_query(key) {
+        let used = if self.searching {
+            self.edit_query(key)
+        } else {
+            self.logs.typing && self.logs.edit_query(key)
+        };
+        if used {
             return Vec::new();
         }
         let command = keymap::lookup(key);
@@ -338,18 +347,12 @@ impl App {
 
     /// Handle a key typed into the search box. Returns whether it was used.
     fn edit_query(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
-        match key.code {
-            KeyCode::Char('u') if ctrl => self.query.clear(),
-            KeyCode::Char(c) if !ctrl => self.query.push(c),
-            KeyCode::Backspace => {
-                self.query.pop();
-            }
-            KeyCode::Enter => {
-                self.searching = false;
-                return true;
-            }
-            _ => return false,
+        if key.code == KeyCode::Enter {
+            self.searching = false;
+            return true;
+        }
+        if !input::edit(&mut self.query, key) {
+            return false;
         }
         // Jump to the best match for the new query.
         self.rebuild(None);
@@ -386,8 +389,12 @@ impl App {
             Command::ToggleFollow => self.logs.toggle_follow(),
             Command::OpenLog => return self.open_log(),
             Command::Search => {
-                self.searching = true;
-                self.focus = Pane::List;
+                if self.focus == Pane::Logs {
+                    self.logs.typing = true;
+                } else {
+                    self.searching = true;
+                    self.focus = Pane::List;
+                }
             }
             Command::ToggleHidden => {
                 let hidden = Source::ALL.into_iter().filter(|s| s.hidden_by_default());
@@ -433,6 +440,9 @@ impl App {
 
     /// Undo one level of narrowing: the search first, then the filters.
     fn back(&mut self) {
+        if self.focus == Pane::Logs && self.logs.clear_query() {
+            return;
+        }
         self.searching = false;
         if !self.query.is_empty() {
             self.query.clear();
@@ -616,7 +626,7 @@ impl App {
             }
             _ if key.code == KeyCode::Esc => None,
             Modal::Help(mut help) if help.typing => {
-                help.type_key(key.code, ctrl);
+                help.type_key(key);
                 self.modal = Some(Modal::Help(help));
                 None
             }

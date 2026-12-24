@@ -2,12 +2,16 @@
 
 use std::{collections::VecDeque, fmt::Write, ops::Range};
 
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Position, Rect};
 use unicode_width::UnicodeWidthChar;
 
 use crate::launchd::logs::{LogEvent, LogLine, LogRequest, LogTarget, MAX_LINES};
 
+use super::input;
+
 /// A character in the log: `(line, character)`, counting the time prefix.
+/// Lines are counted among those that the search lets through.
 type Spot = (usize, usize);
 
 /// One row of the pane, as of the last draw.
@@ -31,11 +35,30 @@ pub fn full_text(line: &LogLine) -> impl Iterator<Item = char> {
     time.chain(line.text.text.chars())
 }
 
+fn contains(line: &LogLine, words: &[Vec<char>]) -> bool {
+    let text: Vec<char> = full_text(line).map(fold).collect();
+    let mut words = words.iter();
+    words.all(|word| text.windows(word.len()).any(|part| part == word))
+}
+
+/// Lowercase, but still one character each, so that positions stay the same.
+fn fold(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
 pub struct LogView {
     /// The selected service's logs, and which of them is showing.
     pub sources: Vec<(&'static str, LogTarget)>,
     pub choice: usize,
     pub lines: VecDeque<LogLine>,
+    /// How many older lines were dropped to make room.
+    dropped: usize,
+    /// Show only lines with all of these words.
+    pub query: String,
+    /// Whether keys go to the query.
+    pub typing: bool,
+    /// The lines with those words, counted from the first ever received.
+    found: VecDeque<usize>,
     /// Why there may be nothing to show.
     pub problem: Option<String>,
     /// Whether existing content has been read, so "empty" can be trusted.
@@ -62,6 +85,10 @@ impl Default for LogView {
             sources: Vec::new(),
             choice: 0,
             lines: VecDeque::new(),
+            dropped: 0,
+            query: String::new(),
+            typing: false,
+            found: VecDeque::new(),
             problem: None,
             caught_up: false,
             follow: true,
@@ -116,9 +143,21 @@ impl LogView {
         match event {
             LogEvent::Lines(lines) => {
                 self.problem = None;
+                let first = self.dropped + self.lines.len();
+                if self.is_searching() {
+                    let words = self.words();
+                    let new = lines.iter().enumerate();
+                    let new = new.filter(|(_, line)| contains(line, &words));
+                    self.found.extend(new.map(|(index, _)| first + index));
+                }
                 self.lines.extend(lines);
-                let excess = self.lines.len().saturating_sub(MAX_LINES);
+                let mut excess = self.lines.len().saturating_sub(MAX_LINES);
                 self.lines.drain(..excess);
+                self.dropped += excess;
+                if self.is_searching() {
+                    excess = self.found.partition_point(|&line| line < self.dropped);
+                    self.found.drain(..excess);
+                }
                 self.top = self.top.saturating_sub(excess);
                 if let Some(selection) = &mut self.selection {
                     // Move with the text, or give up if it's gone.
@@ -137,6 +176,99 @@ impl LogView {
         true
     }
 
+    fn is_searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    fn words(&self) -> Vec<Vec<char>> {
+        let words = self.query.split_whitespace();
+        words.map(|word| word.chars().map(fold).collect()).collect()
+    }
+
+    /// How many lines the search lets through.
+    pub fn count(&self) -> usize {
+        if self.is_searching() {
+            self.found.len()
+        } else {
+            self.lines.len()
+        }
+    }
+
+    /// One of those lines.
+    pub fn line(&self, index: usize) -> &LogLine {
+        &self.lines[self.number(index) - self.dropped]
+    }
+
+    /// Its number, counted from the first line ever received.
+    fn number(&self, index: usize) -> usize {
+        if self.is_searching() {
+            self.found[index]
+        } else {
+            self.dropped + index
+        }
+    }
+
+    /// The characters of a line that match the search.
+    pub fn matched(&self, line: &LogLine) -> Vec<Range<usize>> {
+        if !self.is_searching() {
+            return Vec::new();
+        }
+        let text: Vec<char> = full_text(line).map(fold).collect();
+        let words = self.words();
+        let places = words.iter().flat_map(|word| {
+            let windows = text.windows(word.len()).enumerate();
+            let found = windows.filter(move |(_, part)| part == word);
+            found.map(move |(at, _)| at..at + word.len())
+        });
+        places.collect()
+    }
+
+    /// Handle a key other than Esc while typing. Returns whether it was used.
+    pub fn edit_query(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::Enter {
+            self.typing = false;
+            return true;
+        }
+        self.change_query(|query| input::edit(query, key))
+    }
+
+    /// Returns whether there was a search to end.
+    pub fn clear_query(&mut self) -> bool {
+        let active = self.typing || !self.query.is_empty();
+        self.typing = false;
+        self.change_query(|query| {
+            query.clear();
+            true
+        });
+        active
+    }
+
+    fn change_query(&mut self, change: impl FnOnce(&mut String) -> bool) -> bool {
+        // Unless following, stay around the same place in the log.
+        let top = (self.top < self.count()).then(|| self.number(self.top));
+        if !change(&mut self.query) {
+            return false;
+        }
+        self.found.clear();
+        if self.is_searching() {
+            let words = self.words();
+            let lines = self.lines.iter().enumerate();
+            let lines = lines.filter(|(_, line)| contains(line, &words));
+            self.found = lines.map(|(index, _)| self.dropped + index).collect();
+        }
+        let top = top.unwrap_or(self.dropped);
+        self.top = if self.is_searching() {
+            self.found.partition_point(|&line| line < top)
+        } else {
+            top.saturating_sub(self.dropped)
+        };
+        self.hidden = 0;
+        // These refer to lines by their old position.
+        self.selection = None;
+        self.rows.clear();
+        true
+    }
+
     pub fn scroll(&mut self, by: isize) {
         if by < 0 {
             self.pause();
@@ -146,7 +278,7 @@ impl LogView {
             self.top = self.top.saturating_add_signed(by);
         } else if !self.follow {
             // Moving down from the end resumes following.
-            self.follow = by == isize::MAX || self.shown.end >= self.lines.len();
+            self.follow = by == isize::MAX || self.shown.end >= self.count();
             self.top = self.top.saturating_add_signed(by);
             self.hidden = 0;
         }
@@ -205,10 +337,7 @@ impl LogView {
             .map(|index| {
                 let start = if index == first { from } else { 0 };
                 let end = if index == last { to + 1 } else { usize::MAX };
-                full_text(&self.lines[index])
-                    .take(end)
-                    .skip(start)
-                    .collect()
+                full_text(self.line(index)).take(end).skip(start).collect()
             })
             .collect();
         Some(text.join("\n"))
@@ -225,7 +354,10 @@ impl LogView {
         let row = usize::from(at.y.saturating_sub(area.y)).min(self.rows.len().checked_sub(1)?);
         let row = &self.rows[row];
         let mut left = usize::from(at.x.saturating_sub(area.x));
-        let line = self.lines.get(row.line)?;
+        if row.line >= self.count() {
+            return None;
+        }
+        let line = self.line(row.line);
         let chars = full_text(line).skip(row.chars.start).take(row.chars.len());
         let mut index = row.chars.start;
         for c in chars {
