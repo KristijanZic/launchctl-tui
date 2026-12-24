@@ -413,7 +413,7 @@ pub const BINDINGS: &[Binding] = &[
         Command::Help,
         &[(NONE, KeyCode::Char('?'))],
         "?",
-        "show this help",
+        "show all keybinds",
         Group::Other,
         Footer::Never,
     ),

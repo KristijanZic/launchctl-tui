@@ -5,6 +5,8 @@ mod modal;
 mod plist;
 mod wrap;
 
+use std::ops::Range;
+
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -49,8 +51,70 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         details::draw(frame, details, app);
         logs::draw(frame, logs, app);
     }
+    draw_scrollbars(frame, app);
     draw_footer(frame, footer, app);
     modal::draw(frame, main, app);
+}
+
+/// Mark what part of each pane is in view on its right border, unless all is.
+fn draw_scrollbars(frame: &mut Frame, app: &App) {
+    let logs = &app.logs;
+    let list = app.offset..app.offset + app.list_height;
+    let details = app.details_scroll..app.details_scroll + app.details_height;
+    // Counted in log lines, since wrapping all of them would be slow. Part of
+    // the first one may be hidden.
+    let log = logs.top..logs.shown.end.max(logs.top + 1);
+    let cut_off = logs.hidden > 0;
+    for (pane, area, view, total, cut_off) in [
+        (Pane::List, app.areas.list, list, app.rows.len(), false),
+        (
+            Pane::Details,
+            app.areas.details,
+            details,
+            app.details_lines,
+            false,
+        ),
+        (Pane::Logs, app.areas.logs, log, logs.lines.len(), cut_off),
+    ] {
+        // Panes that aren't on screen have no area.
+        let track = Rect::new(
+            area.right().saturating_sub(1),
+            area.y + 1,
+            1,
+            area.height.saturating_sub(2),
+        );
+        if cut_off || view.start > 0 || view.end < total {
+            draw_thumb(frame, track, view, total, border(app.focus == pane));
+        }
+    }
+}
+
+/// Draw a scrollbar's thumb over the piece of border next to what scrolls.
+fn draw_thumb(frame: &mut Frame, track: Rect, view: Range<usize>, total: usize, style: Style) {
+    // A shorter track couldn't show a position.
+    if total == 0 || track.height < 2 {
+        return;
+    }
+    for row in thumb(track.height.into(), view, total) {
+        let place = Rect::new(track.x, track.y + row as u16, 1, 1);
+        frame.render_widget(Span::styled("▐", style), place);
+    }
+}
+
+/// The rows of a scrollbar's thumb. It touches an end of the track only when
+/// the view does, as far as there is room to tell.
+fn thumb(track: usize, view: Range<usize>, total: usize) -> Range<usize> {
+    let size = (track * view.len() / total).clamp(1, track - 1);
+    let room = track - size;
+    let start = if view.end >= total {
+        room
+    } else if view.start == 0 {
+        0
+    } else {
+        // At least one step from both ends.
+        (room * view.start / (total - view.len())).clamp(1, room.max(2) - 1)
+    };
+    start..start + size
 }
 
 fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
@@ -160,5 +224,34 @@ fn state_glyph(state: State) -> Span<'static> {
         State::Stopped => "○".into(),
         State::Unloaded => "◌".dark_gray(),
         State::Unknown => "?".yellow(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_thumb_stays_on_the_track_and_shows_the_ends() {
+        for track in 2..40 {
+            for total in 2..120 {
+                for height in 1..total {
+                    let mut last = 0;
+                    for top in 0..=total - height {
+                        let thumb = thumb(track, top..top + height, total);
+                        assert!(!thumb.is_empty() && thumb.end <= track);
+                        assert!(thumb.start >= last, "moves one way");
+                        last = thumb.start;
+                        if top == 0 {
+                            assert_eq!(thumb.start, 0);
+                        } else if top + height == total {
+                            assert_eq!(thumb.end, track);
+                        } else if track - thumb.len() > 1 {
+                            assert!(thumb.start > 0 && thumb.end < track);
+                        }
+                    }
+                }
+            }
+        }
     }
 }

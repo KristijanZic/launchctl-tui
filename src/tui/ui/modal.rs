@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::wrap::wrap;
+use super::{draw_thumb, wrap::wrap};
 
 /// Widest text inside a box.
 const TEXT: u16 = 68;
@@ -58,7 +58,8 @@ impl Picker<'_> {
     fn draw(self, frame: &mut Frame, area: Rect, app: &mut App) -> usize {
         let above = usize::from(self.header.is_some());
         let room = usize::from(area.height).saturating_sub(2 + above).max(1);
-        let hidden = self.lines.len().saturating_sub(room);
+        let total = self.lines.len();
+        let hidden = total.saturating_sub(room);
         let current = self
             .lines
             .iter()
@@ -90,6 +91,13 @@ impl Picker<'_> {
         }
         app.areas.modal = area;
         render(frame, area, self.title, lines, self.color);
+        if hidden > 0 {
+            let top = area.y + 1 + cells(above);
+            let height = cells(room).min(area.bottom().saturating_sub(top + 1));
+            let track = Rect::new(area.right().saturating_sub(1), top, 1, height);
+            let style = Style::new().fg(self.color);
+            draw_thumb(frame, track, skip..skip + room, total, style);
+        }
         hidden
     }
 }
@@ -222,7 +230,7 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
         ],
     );
     let picker = Picker {
-        title: "Help",
+        title: "Keybinds",
         color: Color::Cyan,
         header: None,
         lines,

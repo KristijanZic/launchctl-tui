@@ -1058,3 +1058,104 @@ async fn the_list_shows_the_position_in_its_bottom_border() {
     type_text(&mut app, "/zzzz");
     assert_eq!(position(&mut app), "0 of 0");
 }
+
+#[tokio::test]
+async fn a_scrollbar_appears_only_when_there_is_more_to_see() {
+    let mut app = app_on_hotkeys().await;
+    let generation = generation(&mut app);
+    // The rows of each pane's right border that hold the thumb.
+    let bars = |app: &mut App, height| {
+        let terminal = draw(app, 120, height);
+        let buffer = terminal.backend().buffer();
+        [app.areas.list, app.areas.details, app.areas.logs].map(|area| {
+            (0..area.height - 2)
+                .filter(|row| buffer[(area.right() - 1, area.y + 1 + row)].symbol() == "▐")
+                .collect::<Vec<_>>()
+        })
+    };
+    // One service, all the details, no log.
+    assert!(bars(&mut app, 60).iter().all(Vec::is_empty));
+
+    press(&mut app, KeyCode::Esc);
+    app.update(Msg::Log(generation, numbered(0..500)));
+    press(&mut app, KeyCode::Char('g'));
+    let [list, details, logs] = bars(&mut app, 12);
+    let [list_end, details_end, logs_end] =
+        [app.areas.list, app.areas.details, app.areas.logs].map(|area| area.height - 3);
+    assert!(list.first() == Some(&0) && !list.contains(&list_end));
+    assert!(details.first() == Some(&0) && !details.contains(&details_end));
+    if !logs.is_empty() {
+        assert_eq!(logs, [logs_end], "following stays at the end");
+    }
+    // The wheel moves it, though the selection stays.
+    let area = app.areas.rows;
+    for _ in 0..10 {
+        mouse(&mut app, MouseEventKind::ScrollDown, area.x, area.y);
+    }
+    assert_eq!(bars(&mut app, 12)[0].last(), Some(&list_end));
+
+    // The same for a log, from its end to its start.
+    let mut app = app_on_hotkeys().await;
+    let generation = self::generation(&mut app);
+    app.update(Msg::Log(generation, numbered(0..500)));
+    let logs = bars(&mut app, 30)[2].clone();
+    let end = app.areas.logs.height - 3;
+    assert_eq!(logs, [end]);
+    press(&mut app, KeyCode::Char('3'));
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(bars(&mut app, 30)[2], [end - 1]);
+    press(&mut app, KeyCode::Char('g'));
+    assert_eq!(bars(&mut app, 30)[2], [0]);
+
+    // A single line can be too long to fit as well.
+    let mut app = app_on_hotkeys().await;
+    let generation = self::generation(&mut app);
+    let line = LogLine {
+        text: StyledText::plain("x".repeat(900)),
+        ..LogLine::default()
+    };
+    app.update(Msg::Log(generation, LogEvent::Lines(vec![line])));
+    assert!(!bars(&mut app, 24)[2].is_empty());
+    assert!(bars(&mut app, 60)[2].is_empty());
+}
+
+#[tokio::test]
+async fn popups_that_scroll_have_a_scrollbar_too() {
+    // The thumb's rows on the popup's right border, and that border's height.
+    let bar = |app: &mut App, height| {
+        let terminal = draw(app, 100, height);
+        let buffer = terminal.backend().buffer();
+        let area = app.areas.modal;
+        let rows: Vec<_> = (0..area.height - 2)
+            .filter(|row| buffer[(area.right() - 1, area.y + 1 + row)].symbol() == "▐")
+            .collect();
+        (rows, area.height - 2)
+    };
+    for key in ["?", "f", "enter", "palette"] {
+        let mut app = app_on("com.example.hotkeys").await;
+        match key {
+            "enter" => press(&mut app, KeyCode::Enter),
+            "palette" => control(&mut app, 'p'),
+            _ => press(&mut app, KeyCode::Char(key.chars().next().unwrap())),
+        };
+        assert!(bar(&mut app, 80).0.is_empty(), "{key}: it all fits");
+        let (rows, height) = bar(&mut app, 10);
+        // The palette's search line stays put, so the bar starts below it.
+        let top = u16::from(key == "palette");
+        assert_eq!(rows.first(), Some(&top), "{key}");
+        assert!(!rows.contains(&(height - 1)), "{key}");
+        for _ in 0..100 {
+            press(&mut app, KeyCode::Down);
+        }
+        let (rows, height) = bar(&mut app, 10);
+        assert_eq!(rows.last(), Some(&(height - 1)), "{key}");
+        assert!(!rows.contains(&top), "{key}");
+    }
+}
+
+#[tokio::test]
+async fn keybinds_popup() {
+    let mut app = app(&[]).await;
+    press(&mut app, KeyCode::Char('?'));
+    insta::assert_snapshot!(draw(&mut app, 80, 24).backend());
+}
