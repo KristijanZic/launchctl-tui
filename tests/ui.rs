@@ -211,10 +211,10 @@ async fn details_for_an_earlier_selection_are_dropped() {
 async fn navigation_stays_in_bounds() {
     let mut app = app(&[]).await;
     draw(&mut app, 120, 24);
-    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::PageUp);
     assert_eq!(app.cursor, 0);
     press(&mut app, KeyCode::Char('G'));
-    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::PageDown);
     assert_eq!(app.cursor, app.rows.len() - 1);
     press(&mut app, KeyCode::Char('g'));
     assert_eq!(app.cursor, 0);
@@ -224,6 +224,129 @@ async fn navigation_stays_in_bounds() {
     assert_eq!(app.cursor, 0);
     press(&mut app, KeyCode::Char('q'));
     assert!(app.quit);
+}
+
+#[tokio::test]
+async fn moving_past_either_end_leads_to_the_other() {
+    let mut app = app(&[]).await;
+    draw(&mut app, 120, 24);
+    let last = app.rows.len() - 1;
+    for (up, down) in [
+        (KeyCode::Char('k'), KeyCode::Char('j')),
+        (KeyCode::Up, KeyCode::Down),
+    ] {
+        press(&mut app, up);
+        assert_eq!(app.cursor, last);
+        draw(&mut app, 120, 24);
+        assert!(app.cursor_in_view());
+        press(&mut app, down);
+        assert_eq!(app.cursor, 0);
+    }
+
+    // The details scroll, if there is more than fits.
+    let mut app = app_on_hotkeys().await;
+    press(&mut app, KeyCode::Char('2'));
+    draw(&mut app, 120, 16);
+    let end = app.details_lines - app.details_height;
+    assert!(end > 0);
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(app.details_scroll, end);
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(app.details_scroll, 0);
+
+    // Popups, also with fewer entries.
+    let cursor = |app: &App| match app.modal.as_ref().unwrap() {
+        Modal::Menu(menu) => menu.cursor,
+        Modal::Filters(filters) => filters.cursor,
+        Modal::Help(help) => help.cursor,
+        Modal::Dialog(_) => panic!("a dialog has no cursor"),
+    };
+    for keys in ["\n", "f", "?", "?/go to"] {
+        let mut app = app_on("com.example.hotkeys").await;
+        for key in keys.chars() {
+            let key = if key == '\n' {
+                KeyCode::Enter
+            } else {
+                KeyCode::Char(key)
+            };
+            press(&mut app, key);
+        }
+        press(&mut app, KeyCode::Up);
+        let last = cursor(&app);
+        assert!(last > 1, "{keys}");
+        press(&mut app, KeyCode::Down);
+        assert_eq!(cursor(&app), 0, "{keys}");
+        // The wheel stops instead.
+        if !keys.starts_with('?') {
+            mouse(&mut app, MouseEventKind::ScrollUp, 0, 0);
+            assert_eq!(cursor(&app), 0, "{keys}");
+        }
+    }
+    // Nothing to move through.
+    let mut app = app_on("com.example.hotkeys").await;
+    type_text(&mut app, "?/nothing like this");
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Down);
+    assert_eq!(cursor(&app), 0);
+}
+
+#[tokio::test]
+async fn the_log_goes_around_as_well() {
+    let (mut app, _) = app_on_log(0..100).await;
+    let view = |app: &mut App| {
+        let lines = log_lines(app);
+        (lines[0].clone(), lines[lines.len() - 1].clone())
+    };
+    let newest = view(&mut app);
+    assert_eq!(newest.1, "line 99");
+    // From the newest line to the oldest, which holds still.
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(view(&mut app).0, "line 0");
+    assert!(!app.logs.follow);
+    // And back, where new lines are followed again.
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(view(&mut app), newest);
+    assert!(app.logs.follow);
+
+    // Keys pressed between two draws count one by one.
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(view(&mut app), newest);
+    // Paused at the end is still the end.
+    assert!(!app.logs.follow);
+    press(&mut app, KeyCode::Char('j'));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(view(&mut app).0, "line 1");
+
+    // Paging and the wheel stop there.
+    press(&mut app, KeyCode::PageUp);
+    press(&mut app, KeyCode::PageUp);
+    assert_eq!(view(&mut app).0, "line 0");
+    let area = app.areas.log_text;
+    mouse(&mut app, MouseEventKind::ScrollUp, area.x, area.y);
+    assert_eq!(view(&mut app).0, "line 0");
+    press(&mut app, KeyCode::Char('G'));
+    view(&mut app);
+    press(&mut app, KeyCode::PageDown);
+    assert_eq!(view(&mut app), newest);
+
+    // A search has its own ends.
+    type_text(&mut app, "/9");
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Char('g'));
+    view(&mut app);
+    press(&mut app, KeyCode::Char('k'));
+    assert_eq!(view(&mut app).1, "line 99");
+
+    // With everything in view, moving doesn't stop new lines from showing.
+    let (mut app, current) = app_on_log(0..3).await;
+    for key in ['j', 'k'] {
+        view(&mut app);
+        press(&mut app, KeyCode::Char(key));
+        assert!(app.logs.follow);
+    }
+    app.update(Msg::Log(current, numbered(3..100)));
+    assert_eq!(view(&mut app).1, "line 99");
 }
 
 #[tokio::test]
@@ -609,11 +732,9 @@ async fn help_lists_every_binding() {
             assert_eq!(buffer[(at as u16, y.unwrap() as u16)].fg, Color::Green);
         }
     }
-    // On a small screen, scrolling reaches the end and no further.
+    // On a small screen, scrolling reaches the end.
     draw(&mut app, 80, 24);
-    for _ in 0..200 {
-        press(&mut app, KeyCode::Char('j'));
-    }
+    press(&mut app, KeyCode::Char('k'));
     let screen = draw(&mut app, 80, 24).backend().to_string();
     assert!(screen.contains("under the pointer"), "{screen}");
     press(&mut app, KeyCode::Char('?'));
@@ -741,9 +862,7 @@ async fn sources_can_be_toggled_together_and_one_by_one() {
     let own = app.rows.len();
     // Apple is the last entry; turn it on alone, then everything.
     press(&mut app, KeyCode::Char('f'));
-    for _ in 0..20 {
-        press(&mut app, KeyCode::Char('j'));
-    }
+    press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Char(' '));
     assert_eq!(apple(&app), 2);
     press(&mut app, KeyCode::Esc);
@@ -752,9 +871,7 @@ async fn sources_can_be_toggled_together_and_one_by_one() {
     assert!(all > own + 2);
     // Turning Apple off again must take one step.
     press(&mut app, KeyCode::Char('f'));
-    for _ in 0..20 {
-        press(&mut app, KeyCode::Char('j'));
-    }
+    press(&mut app, KeyCode::Char('k'));
     press(&mut app, KeyCode::Char(' '));
     assert_eq!(apple(&app), 0);
     press(&mut app, KeyCode::Esc);
@@ -1231,9 +1348,7 @@ async fn popups_that_scroll_have_a_scrollbar_too() {
         let (rows, height) = bar(&mut app, 10);
         assert_eq!(rows.first(), Some(&0), "{key}");
         assert!(!rows.contains(&(height - 1)), "{key}");
-        for _ in 0..100 {
-            press(&mut app, KeyCode::Down);
-        }
+        press(&mut app, KeyCode::Up);
         let (rows, height) = bar(&mut app, 10);
         assert_eq!(rows.last(), Some(&(height - 1)), "{key}");
         assert!(!rows.contains(&0), "{key}");
@@ -1318,7 +1433,7 @@ async fn keybindings_can_be_highlighted_and_explained() {
     assert!(press(&mut app, KeyCode::Enter).is_empty());
     assert!(matches!(app.modal, Some(Modal::Help(_))));
     // Going back up ends at the first heading.
-    for _ in 0..100 {
+    for _ in BINDINGS {
         press(&mut app, KeyCode::Char('k'));
     }
     let screen = draw(&mut app, 100, 40).backend().to_string();

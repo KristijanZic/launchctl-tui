@@ -284,6 +284,24 @@ impl LogView {
         }
     }
 
+    /// Move by one line, and from either end to the other. The newest line is
+    /// followed when coming from the oldest.
+    pub fn step(&mut self, down: bool) {
+        let count = self.count();
+        let at_start = self.top == 0 && self.hidden == 0;
+        let at_end = self.follow || self.shown.end >= count || self.top >= count.saturating_sub(1);
+        match down {
+            // All of it is in view, so there is nowhere to go.
+            _ if at_start && at_end => self.follow = true,
+            true if at_end => self.scroll(isize::MIN),
+            false if at_start => self.scroll(isize::MAX),
+            true => self.scroll(1),
+            false => self.scroll(-1),
+        }
+        // Until the next draw, it's unknown whether this is the end.
+        self.shown.end = 0;
+    }
+
     pub fn toggle_follow(&mut self) {
         if self.follow {
             self.pause();

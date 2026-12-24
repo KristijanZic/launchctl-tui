@@ -422,8 +422,8 @@ impl App {
 
     fn command(&mut self, command: Command) -> Option<Effect> {
         match command {
-            Command::Down => self.scroll(1),
-            Command::Up => self.scroll(-1),
+            Command::Down => self.step(true),
+            Command::Up => self.step(false),
             Command::PageDown => self.scroll(self.page()),
             Command::PageUp => self.scroll(-self.page()),
             Command::Top => self.scroll(isize::MIN),
@@ -536,15 +536,31 @@ impl App {
     }
 
     fn scroll_pane(&mut self, pane: Pane, by: isize) {
-        let (position, last) = match pane {
-            Pane::List => (&mut self.cursor, self.rows.len().saturating_sub(1)),
-            Pane::Details => (
+        match self.position(pane) {
+            Some((position, last)) => *position = position.saturating_add_signed(by).min(last),
+            None => self.logs.scroll(by),
+        }
+    }
+
+    /// Move by one, and from either end to the other.
+    fn step(&mut self, down: bool) {
+        self.reveal |= self.focus == Pane::List;
+        match self.position(self.focus) {
+            Some((position, last)) => *position = input::step(*position, down, last),
+            None => self.logs.step(down),
+        }
+    }
+
+    /// Where a pane is, and the last place it can be. The logs keep their own.
+    fn position(&mut self, pane: Pane) -> Option<(&mut usize, usize)> {
+        match pane {
+            Pane::List => Some((&mut self.cursor, self.rows.len().saturating_sub(1))),
+            Pane::Details => Some((
                 &mut self.details_scroll,
                 self.details_lines.saturating_sub(self.details_height),
-            ),
-            Pane::Logs => return self.logs.scroll(by),
-        };
-        *position = position.saturating_add_signed(by).min(last);
+            )),
+            Pane::Logs => None,
+        }
     }
 
     fn selected_id(&self) -> Option<ServiceId> {
@@ -657,17 +673,17 @@ impl App {
         let Some(mut modal) = self.modal.take() else {
             return Vec::new();
         };
-        let step = match (key.code, command) {
-            (KeyCode::Down, _) => 1,
-            (KeyCode::Up, _) => -1,
+        let down = match (key.code, command) {
+            (KeyCode::Down, _) => Some(true),
+            (KeyCode::Up, _) => Some(false),
             // Letters are text in a filter.
-            (_, _) if matches!(&modal, Modal::Help(help) if help.typing) => 0,
-            (_, Some(Command::Down)) => 1,
-            (_, Some(Command::Up)) => -1,
-            _ => 0,
+            (_, _) if matches!(&modal, Modal::Help(help) if help.typing) => None,
+            (_, Some(Command::Down)) => Some(true),
+            (_, Some(Command::Up)) => Some(false),
+            _ => None,
         };
-        if step != 0 {
-            modal.step(step);
+        if let Some(down) = down {
+            modal.step(down);
             self.modal = Some(modal);
             return Vec::new();
         }

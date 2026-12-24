@@ -54,32 +54,36 @@ impl Modal {
         }
     }
 
-    /// The wheel turned.
+    /// The wheel turned. Unlike the keys, it stops at both ends.
     pub fn wheel(&mut self, by: isize) {
-        match self {
-            // Long enough to read around in, so leave the highlight alone.
-            Self::Help(help) => {
-                help.wheeled = true;
-                help.scroll = help.scroll.saturating_add_signed(by);
-            }
-            _ => self.step(by),
+        // Long enough to read around in, so leave the highlight alone.
+        if let Self::Help(help) = self {
+            help.wheeled = true;
+            help.scroll = help.scroll.saturating_add_signed(by);
+        } else if let Some((cursor, last)) = self.cursor() {
+            *cursor = cursor.saturating_add_signed(by).min(last);
         }
     }
 
-    /// Move the cursor.
-    pub fn step(&mut self, by: isize) {
+    /// Move the cursor by one, and from either end to the other.
+    pub fn step(&mut self, down: bool) {
+        if let Self::Help(help) = self {
+            help.wheeled = false;
+        }
+        if let Some((cursor, last)) = self.cursor() {
+            *cursor = input::step(*cursor, down, last);
+        }
+    }
+
+    /// The cursor, and the last place it can be.
+    fn cursor(&mut self) -> Option<(&mut usize, usize)> {
         let (cursor, count) = match self {
             Self::Menu(menu) => (&mut menu.cursor, Menu::COMMANDS.len()),
             Self::Filters(filters) => (&mut filters.cursor, Filters::COUNT),
-            Self::Help(help) => {
-                help.wheeled = false;
-                (&mut help.cursor, help.found.len())
-            }
-            Self::Dialog(_) => return,
+            Self::Help(help) => (&mut help.cursor, help.found.len()),
+            Self::Dialog(_) => return None,
         };
-        *cursor = cursor
-            .saturating_add_signed(by)
-            .min(count.saturating_sub(1));
+        Some((cursor, count.saturating_sub(1)))
     }
 }
 

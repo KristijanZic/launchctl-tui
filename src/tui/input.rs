@@ -1,4 +1,4 @@
-//! What every search box has in common.
+//! What the panes and popups have in common.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -12,4 +12,15 @@ pub fn edit(text: &mut String, key: KeyEvent) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The place one step down, or up, from `position`. Either end leads to the
+/// other.
+pub fn step(position: usize, down: bool, last: usize) -> usize {
+    match (position, down) {
+        (_, true) if position >= last => 0,
+        (_, true) => position + 1,
+        (0, false) => last,
+        (_, false) => (position - 1).min(last),
+    }
 }

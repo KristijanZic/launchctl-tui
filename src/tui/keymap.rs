@@ -431,9 +431,9 @@ impl Command {
     /// What there is to know beyond the short description, if anything.
     pub fn about(self) -> Option<&'static str> {
         let text = match self {
-            Self::Down | Self::Up | Self::PageDown | Self::PageUp | Self::Top | Self::Bottom => {
-                return None;
-            }
+            Self::Down => "From the end, goes on to the start.",
+            Self::Up => "From the start, goes on to the end.",
+            Self::PageDown | Self::PageUp | Self::Top | Self::Bottom => return None,
             Self::Focus(_) | Self::FocusNext | Self::FocusPrevious | Self::FocusList => {
                 return None;
             }
