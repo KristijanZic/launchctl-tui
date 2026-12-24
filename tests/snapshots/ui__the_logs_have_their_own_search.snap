@@ -3,8 +3,8 @@ source: tests/ui.rs
 expression: "draw(&mut app, 100, 30).backend()"
 ---
 "╭─[1]─Services 1/16──────────────────────────────╮╭─[2]─Details - Plist────────────────────────────╮"
-"│  Label                     Dom         PID Exit││Target      gui/501/com.example.hotkeys         ▐"
-"│● com.example.hotkeys       gui         812    -││State       ● running                           ▐"
+"│   Label                   Dom         PID Exit ││Target      gui/501/com.example.hotkeys         ▐"
+"│ ● com.example.hotkeys     gui         812    - ││State       ● running                           ▐"
 "│                                                ││PID         812                                 ▐"
 "│                                                ││Last exit   never exited                        ▐"
 "│                                                ││Enabled     yes                                 ▐"

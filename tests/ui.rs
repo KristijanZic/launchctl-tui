@@ -1553,7 +1553,7 @@ async fn the_colors_are_those_of_lazygit() {
         let buffer = terminal.backend().buffer();
         let (list, rows) = (app.areas.list, app.areas.rows);
         let y = rows.y + (app.cursor - app.areas.first_row) as u16;
-        let selected = &buffer[(rows.x + 2, y)];
+        let selected = &buffer[(rows.x + 3, y)];
         assert_eq!((selected.fg, selected.bg), (Color::Reset, Color::Reset));
         assert_eq!(selected.modifier, Modifier::REVERSED);
         assert_eq!(buffer[(1, 29)].fg, Color::Blue);
@@ -1580,4 +1580,62 @@ async fn the_colors_are_those_of_lazygit() {
     assert_eq!(border(&mut app), Color::Cyan, "until it is cleared");
     press(&mut app, KeyCode::Esc);
     assert_eq!(border(&mut app), Color::Green);
+}
+
+#[tokio::test]
+async fn the_highlight_keeps_the_color_of_the_state() {
+    let mut app = app(&["--all"]).await;
+    let glyph = |app: &mut App, index: usize| {
+        let terminal = draw(app, 120, 40);
+        let (rows, buffer) = (app.areas.rows, terminal.backend().buffer());
+        let cell = &buffer[(rows.x + 1, rows.y + index as u16)];
+        // What is seen: reversing swaps the colours.
+        let (mut front, mut back) = (cell.fg, cell.bg);
+        let reversed = cell.modifier.contains(Modifier::REVERSED);
+        assert_eq!(reversed, app.cursor == index);
+        if reversed {
+            (front, back) = (back, front);
+        }
+        assert_eq!(back, Color::Reset, "the same background as the row");
+        (cell.symbol().to_owned(), front)
+    };
+    let mut colors = Vec::new();
+    for index in 0..app.rows.len() - 1 {
+        let (symbol, selected) = glyph(&mut app, index);
+        press(&mut app, KeyCode::Char('j'));
+        let (same, normal) = glyph(&mut app, index);
+        assert_eq!(symbol, same);
+        let expected = match normal {
+            Color::DarkGray => Color::Reset,
+            color => color,
+        };
+        assert_eq!(selected, expected, "{symbol}");
+        colors.push(normal);
+    }
+    for color in [Color::Green, Color::Red, Color::DarkGray, Color::Reset] {
+        assert!(colors.contains(&color), "{color} wasn't tried");
+    }
+}
+
+#[tokio::test]
+async fn the_highlight_has_room_around_the_text() {
+    for width in [160, 80, 40] {
+        let mut app = app_on("com.example.hotkeys").await;
+        let terminal = draw(&mut app, width, 40);
+        let (rows, buffer) = (app.areas.rows, terminal.backend().buffer());
+        assert_eq!(
+            rows.width,
+            app.areas.list.width - 2,
+            "from border to border"
+        );
+        for (index, y) in (rows.top()..rows.bottom()).enumerate() {
+            for x in [rows.left(), rows.right() - 1] {
+                assert_eq!(buffer[(x, y)].symbol(), " ");
+            }
+            for x in rows.left()..rows.right() {
+                let reversed = buffer[(x, y)].modifier.contains(Modifier::REVERSED);
+                assert_eq!(reversed, index == app.cursor - app.areas.first_row);
+            }
+        }
+    }
 }

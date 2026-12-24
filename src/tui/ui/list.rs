@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
-    layout::{Alignment, Constraint, Layout, Rect},
-    style::{Style, Stylize},
+    layout::{Alignment, Constraint, Layout, Margin, Rect},
+    style::{Color, Style, Stylize},
     text::{Line, Span},
     widgets::{Cell, Paragraph, Row, Table},
 };
@@ -40,8 +40,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         app.offset = app.offset.clamp(lowest, app.cursor);
     }
 
+    // Keep the text off the edges of the highlight, which fills the row.
+    let padded = |area: Rect| area.inner(Margin::new(1, 0));
+
     if app.rows.is_empty() {
-        return frame.render_widget(Paragraph::new(empty_message(app)).dark_gray(), inner);
+        let message = Paragraph::new(empty_message(app)).dark_gray();
+        return frame.render_widget(message, padded(inner));
     }
 
     app.areas.rows = body;
@@ -49,7 +53,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     // On a narrow screen, spend the width on the label.
     let compact = inner.width < COMPACT;
     let widths: &[u16] = if compact { &[3, 6] } else { &[4, 3, 6, 4] };
-    let label_width = usize::from(inner.width).saturating_sub(
+    let label_width = usize::from(padded(inner).width).saturating_sub(
         2 + widths
             .iter()
             .map(|width| usize::from(*width) + 1)
@@ -74,7 +78,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         right("PID"),
         right("Exit"),
     );
-    frame.render_widget(Table::new([titles], widths.clone()).dark_gray(), header);
+    frame.render_widget(
+        Table::new([titles], widths.clone()).dark_gray(),
+        padded(header),
+    );
 
     // Only build the rows that are on screen.
     let rows = app
@@ -85,22 +92,32 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         .take(height)
         .map(|(index, row)| {
             let service = &app.services[row.service];
-            let style = if index == app.cursor {
-                Style::new().reversed()
-            } else {
-                Style::new()
-            };
+            let mut glyph = state_glyph(service.state());
+            if index == app.cursor {
+                // Reversing swaps the two colours, so swapping them first keeps
+                // the state's own. Grey is hard to see there, so it goes dark.
+                let color = glyph.style.fg.filter(|color| *color != Color::DarkGray);
+                glyph.style = Style {
+                    bg: color,
+                    ..Style::new()
+                };
+            }
             columns(
-                state_glyph(service.state()).into(),
+                glyph.into(),
                 label(service, &row.matched, label_width).into(),
                 service.id.domain.short().into(),
                 if service.disabled { "off" } else { "" }.yellow().into(),
                 right(service.pid().map_or("-".into(), |pid| pid.to_string())),
                 right(service.last_exit().map_or("-".into(), LastExit::to_string)),
             )
-            .style(style)
         });
-    frame.render_widget(Table::new(rows, widths), body);
+    frame.render_widget(Table::new(rows, widths), padded(body));
+
+    let row = app.cursor.checked_sub(app.offset);
+    if let Some(row) = row.filter(|row| *row < usize::from(body.height)) {
+        let row = Rect::new(body.x, body.y + row as u16, body.width, 1);
+        frame.buffer_mut().set_style(row, Style::new().reversed());
+    }
 }
 
 fn right(text: impl Into<Line<'static>>) -> Cell<'static> {
