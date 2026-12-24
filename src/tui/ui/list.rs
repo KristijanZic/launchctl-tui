@@ -17,7 +17,10 @@ use super::{active, pane, state_glyph};
 const COMPACT: u16 = 44;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
-    let block = pane(1, title(app), app.focus == Pane::List);
+    let total = app.rows.len();
+    let position = format!("{} of {total}─", total.min(app.cursor + 1));
+    let block = pane(1, title(app), app.focus == Pane::List)
+        .title_bottom(Line::from(position).right_aligned());
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.areas.list = area;

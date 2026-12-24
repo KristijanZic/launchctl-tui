@@ -133,10 +133,14 @@ fn tab_areas<'a>(pane: Rect, before: u16, names: impl IntoIterator<Item = &'a st
         .collect()
 }
 
+fn border(focused: bool) -> Style {
+    Style::new().fg(if focused { ACTIVE } else { Color::DarkGray })
+}
+
 /// A numbered pane, with the border running between the parts of its title:
 /// `╭─[1]─Services 13/16─failed───╮`.
 fn pane(number: u8, parts: Vec<Vec<Span<'_>>>, focused: bool) -> Block<'_> {
-    let border = Style::new().fg(if focused { ACTIVE } else { Color::DarkGray });
+    let border = border(focused);
     let mut title = vec![Span::styled(format!("─[{number}]"), border)];
     for part in parts {
         title.push(Span::styled("─", border));

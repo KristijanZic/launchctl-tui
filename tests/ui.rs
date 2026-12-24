@@ -1025,3 +1025,36 @@ async fn the_footer_always_leads_to_the_keybinds() {
         }
     }
 }
+
+#[tokio::test]
+async fn the_list_shows_the_position_in_its_bottom_border() {
+    let mut app = app(&[]).await;
+    let position = |app: &mut App| {
+        let terminal = draw(app, 120, 24);
+        let buffer = terminal.backend().buffer();
+        let bottom = |area: Rect| -> String {
+            (area.left()..area.right())
+                .map(|x| buffer[(x, area.bottom() - 1)].symbol())
+                .collect()
+        };
+        // The other panes have no selected line to count.
+        for area in [app.areas.details, app.areas.logs] {
+            assert_eq!(bottom(area).trim_matches(['╰', '╯', '─']), "");
+        }
+        // Part of the border, so in its colour.
+        let area = app.areas.list;
+        let color = buffer[(area.right() - 3, area.bottom() - 1)].fg;
+        assert_eq!(color, buffer[(area.x, area.y)].fg);
+        let line = bottom(area);
+        assert!(line.ends_with("─╯"), "{line}");
+        line.trim_matches(['╰', '╯', '─']).to_owned()
+    };
+    let total = app.rows.len();
+    assert_eq!(position(&mut app), format!("1 of {total}"));
+    press(&mut app, KeyCode::Char('G'));
+    assert_eq!(position(&mut app), format!("{total} of {total}"));
+    press(&mut app, KeyCode::Char('2'));
+    assert_eq!(position(&mut app), format!("{total} of {total}"));
+    type_text(&mut app, "/zzzz");
+    assert_eq!(position(&mut app), "0 of 0");
+}
