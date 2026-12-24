@@ -107,7 +107,8 @@ impl LastExit {
     pub fn is_failure(&self) -> bool {
         match self {
             Self::Code(code) => *code != 0,
-            Self::Signal(_) => true,
+            // SIGTERM is how launchd and `launchctl kill` ask a job to stop.
+            Self::Signal(signal) => *signal != 15,
             Self::Never | Self::Unknown(_) => false,
         }
     }
@@ -208,4 +209,19 @@ pub struct Snapshot {
     pub services: Vec<Service>,
     /// Problems that made the snapshot incomplete.
     pub warnings: Vec<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn being_asked_to_stop_is_not_a_failure() {
+        assert!(!LastExit::Signal(15).is_failure());
+        for signal in [6, 9, 11] {
+            assert!(LastExit::Signal(signal).is_failure(), "signal {signal}");
+        }
+        assert!(LastExit::Code(1).is_failure());
+        assert!(!LastExit::Code(0).is_failure());
+    }
 }

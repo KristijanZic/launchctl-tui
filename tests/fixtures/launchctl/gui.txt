@@ -15,7 +15,7 @@ gui/501 = {
 	services = {
 		     812      - 	com.example.hotkeys
 		       0      1 	com.example.sync
-		       0    -15 	com.example.killed
+		       0     -9 	com.example.killed
 		       0   (pe) 	com.apple.example.agent
 		       0   (jt) 	com.example.jetsam
 		     934      - 	application.com.example.App.1.2
