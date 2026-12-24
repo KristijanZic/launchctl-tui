@@ -14,15 +14,19 @@ You need a Mac; the Nix package is for Apple silicon.
 Try it with Nix, without installing it:
 
 ```sh
-nix run https://github.com/KristijanZic/launchctl-tui
+nix run https://github.com/KristijanZic/launchctl-tui/archive/master.tar.gz
 ```
 
 To install it with home-manager or nix-darwin, add it to the inputs of your
 flake:
 
 ```nix
-inputs.launchctl-tui.url = "https://github.com/KristijanZic/launchctl-tui";
+inputs.launchctl-tui.url = "https://github.com/KristijanZic/launchctl-tui/archive/master.tar.gz";
 ```
+
+Use the full address of the archive, as above. This repository uses SHA-256 Git
+hashes, which Nix can't read yet, so `github:KristijanZic/launchctl-tui` fails
+with "wrong length for hash algorithm 'sha1'".
 
 Then add the overlay and the package to your configuration, where `inputs` has
 to be passed to your modules with `extraSpecialArgs` or `specialArgs`:
@@ -103,12 +107,12 @@ reporting (Option in iTerm2, Fn in Terminal, Shift in most others).
 
 ## Develop
 
-`nix develop` (or direnv) provides the toolchain.
+`nix develop path:.` provides the toolchain.
 
 ```sh
 cargo test
 cargo test -- --ignored   # compare with the real launchd, read-only
-nix flake check
+nix flake check path:.
 ```
 
 Tests use captured `launchctl` output and never change a real service.
