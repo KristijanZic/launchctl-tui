@@ -582,6 +582,11 @@ async fn help_lists_every_binding() {
     for binding in BINDINGS {
         assert!(screen.contains(binding.help), "{} is missing", binding.help);
     }
+    // Keys end, and descriptions start, in the same columns.
+    for binding in BINDINGS {
+        let row = format!("│ {:>5}  {}", binding.keys_text, binding.help);
+        assert!(screen.contains(&row), "{row}");
+    }
     // Headings line up with the descriptions.
     let column = |text: &str| {
         let line = screen.lines().find(|line| line.contains(text)).unwrap();

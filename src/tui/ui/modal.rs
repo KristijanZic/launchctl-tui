@@ -208,10 +208,10 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
             lines.push((None, Line::default()));
         }
         // In the column of the descriptions, past the keys.
-        let line = format!("{:<6} ─── ", "").fg(ACTIVE);
+        let line = format!("{:5}  ─── ", "").fg(ACTIVE);
         lines.push((None, Line::from(vec![line, active(title)])));
         for (keys, text) in entries {
-            let line = Line::from(vec![format!("{keys:<6} ").cyan(), text.into()]);
+            let line = Line::from(vec![format!("{keys:>5}  ").cyan(), text.into()]);
             lines.push((None, line));
         }
     };
