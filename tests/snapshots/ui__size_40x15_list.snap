@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 40, 15).backend()"
 ---
-"╭ Services 16/16 ──────────────────────╮"
+"╭[1] Services 16/16 ───────────────────╮"
 "│  Label                            PID│"
 "│● application.com.example.…        934│"
 "│○ com.apple.example.agent            -│"

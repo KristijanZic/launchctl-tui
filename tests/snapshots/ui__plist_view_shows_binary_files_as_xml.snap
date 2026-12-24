@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 120, 50).backend()"
 ---
-"╭ Services 2/16 ─ /example.off ────────────────────────────╮╭ Details │ Plist ─────────────────────────────────────────╮"
+"╭[1] Services 2/16 ─ /example.off ─────────────────────────╮╭[2] Details │ Plist ──────────────────────────────────────╮"
 "│  Label                               Dom         PID Exit││Binary plist, shown as XML                                │"
 "│◌ com.example.off                     gui  off      -    -││<?xml version="1.0" encoding="UTF-8"?>                    │"
 "│◌ com.example.background-off          user          -    -││<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http│"
@@ -27,7 +27,7 @@ expression: "draw(&mut app, 120, 50).backend()"
 "│                                                          ││</dict>                                                   │"
 "│                                                          ││</plist>                                                  │"
 "│                                                          │╰──────────────────────────────────────────────────────────╯"
-"│                                                          │╭ Logs: unified ──────────────────────────────── following ╮"
+"│                                                          │╭[3] Logs: unified ───────────────────────────── following ╮"
 "│                                                          ││Loading…                                                  │"
 "│                                                          ││                                                          │"
 "│                                                          ││                                                          │"

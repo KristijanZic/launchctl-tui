@@ -878,3 +878,36 @@ async fn every_popup_draws_at_any_size() {
         assert!(screen.contains('╭'), "{screen}");
     }
 }
+
+#[tokio::test]
+async fn numbers_switch_panes_and_brackets_switch_tabs() {
+    let mut app = app_on("com.example.hotkeys").await;
+    // The list has no tabs, so nothing changes.
+    press(&mut app, KeyCode::Char(']'));
+    assert!(!app.show_plist && app.logs.choice == 0);
+
+    press(&mut app, KeyCode::Char('2'));
+    assert_eq!(app.focus, Pane::Details);
+    let effects = press(&mut app, KeyCode::Char(']'));
+    assert!(app.show_plist);
+    assert!(effects.iter().any(|e| matches!(e, Effect::ReadPlist(_))));
+    press(&mut app, KeyCode::Char('['));
+    assert!(!app.show_plist);
+
+    press(&mut app, KeyCode::Char('3'));
+    assert_eq!(app.focus, Pane::Logs);
+    let last = app.logs.sources.len() - 1;
+    assert!(last > 0);
+    let effects = press(&mut app, KeyCode::Char('['));
+    assert_eq!(app.logs.choice, last);
+    assert!(effects.iter().any(|e| matches!(e, Effect::FollowLog(_))));
+    press(&mut app, KeyCode::Char(']'));
+    assert_eq!(app.logs.choice, 0);
+
+    press(&mut app, KeyCode::Char('1'));
+    assert_eq!(app.focus, Pane::List);
+    // In the search box they are ordinary text.
+    type_text(&mut app, "/2]");
+    assert_eq!(app.query, "2]");
+    assert_eq!(app.focus, Pane::List);
+}

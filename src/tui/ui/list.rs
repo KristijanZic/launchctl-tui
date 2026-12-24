@@ -99,7 +99,7 @@ fn right(text: impl Into<Line<'static>>) -> Cell<'static> {
 }
 
 fn title(app: &App) -> String {
-    let mut title = format!(" Services {}/{} ", app.rows.len(), app.services.len());
+    let mut title = format!("[1] Services {}/{} ", app.rows.len(), app.services.len());
     if !app.filters.is_empty() {
         let names: Vec<_> = app.filters.iter().map(|filter| filter.name()).collect();
         title += &format!("─ {} ", names.join(","));

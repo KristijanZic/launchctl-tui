@@ -15,6 +15,9 @@ pub enum Command {
     PageUp,
     Top,
     Bottom,
+    Focus(Pane),
+    PreviousTab,
+    NextTab,
     FocusNext,
     FocusPrevious,
     FocusList,
@@ -147,6 +150,46 @@ pub const BINDINGS: &[Binding] = &[
         &[(NONE, KeyCode::Char('G')), (NONE, KeyCode::End)],
         "G",
         "go to the bottom",
+        Group::Move,
+        Footer::Never,
+    ),
+    binding(
+        Command::Focus(Pane::List),
+        &[(NONE, KeyCode::Char('1'))],
+        "1",
+        "go to the services pane",
+        Group::Move,
+        Footer::Never,
+    ),
+    binding(
+        Command::Focus(Pane::Details),
+        &[(NONE, KeyCode::Char('2'))],
+        "2",
+        "go to the details pane",
+        Group::Move,
+        Footer::Never,
+    ),
+    binding(
+        Command::Focus(Pane::Logs),
+        &[(NONE, KeyCode::Char('3'))],
+        "3",
+        "go to the logs pane",
+        Group::Move,
+        Footer::Never,
+    ),
+    binding(
+        Command::PreviousTab,
+        &[(NONE, KeyCode::Char('['))],
+        "[",
+        "previous tab of this pane",
+        Group::Move,
+        Footer::Never,
+    ),
+    binding(
+        Command::NextTab,
+        &[(NONE, KeyCode::Char(']'))],
+        "]",
+        "next tab of this pane",
         Group::Move,
         Footer::Never,
     ),
@@ -308,7 +351,7 @@ pub const BINDINGS: &[Binding] = &[
         "p",
         "switch between details and plist",
         Group::View,
-        Footer::In(Pane::Details, "plist"),
+        Footer::Never,
     ),
     binding(
         Command::NextLog,
@@ -316,7 +359,7 @@ pub const BINDINGS: &[Binding] = &[
         "t",
         "switch between stdout, stderr and unified log",
         Group::View,
-        Footer::In(Pane::Logs, "next log"),
+        Footer::Never,
     ),
     binding(
         Command::ToggleFollow,
@@ -389,6 +432,9 @@ pub fn hints(pane: Pane) -> Vec<(&'static str, &'static str)> {
     // One hint for a pair of bindings, then the way to all the others, which
     // must survive on a narrow screen.
     let mut hints = vec![("j/k", "move"), (keys_for(Command::Help), "help")];
+    if pane != Pane::List {
+        hints.push(("[/]", "tabs"));
+    }
     hints.extend(BINDINGS.iter().filter_map(|binding| match binding.footer {
         Footer::Always(hint) => Some((binding.keys_text, hint)),
         Footer::In(only, hint) if only == pane => Some((binding.keys_text, hint)),

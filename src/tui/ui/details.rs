@@ -22,9 +22,10 @@ const NAMES: usize = 11;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let names = ["Details", "Plist"];
-    let title = tabs(names, usize::from(app.show_plist));
+    let mut title = vec!["[2]".into()];
+    title.extend(tabs(names, usize::from(app.show_plist)));
     app.areas.details = area;
-    app.areas.details_tabs = tab_areas(area, 0, names);
+    app.areas.details_tabs = tab_areas(area, 3, names);
     let mut values = Vec::new();
     let block = pane(title, app.focus == Pane::Details);
     let inner = block.inner(area);

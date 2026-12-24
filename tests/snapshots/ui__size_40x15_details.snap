@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 40, 15).backend()"
 ---
-"╭ Details │ Plist ─────────────────────╮"
+"╭[2] Details │ Plist ──────────────────╮"
 "│Target      gui/501/com.example.hotkey│"
 "│            s                         │"
 "│State       ● running                 │"
@@ -16,4 +16,4 @@ expression: "draw(&mut app, 40, 15).backend()"
 "│Arguments   /bin/sh                   │"
 "│            -c                        │"
 "╰──────────────────────────────────────╯"
-" j/k move  ? help  e edit  p plist      "
+" j/k move  ? help  [/] tabs  e edit     "

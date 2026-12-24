@@ -2,7 +2,7 @@
 source: tests/ui.rs
 expression: "draw(&mut app, 160, 50).backend()"
 ---
-"╭ Services 16/16 ──────────────────────────────────────────────────────────────╮╭ Details │ Plist ─────────────────────────────────────────────────────────────╮"
+"╭[1] Services 16/16 ───────────────────────────────────────────────────────────╮╭[2] Details │ Plist ──────────────────────────────────────────────────────────╮"
 "│  Label                                                   Dom         PID Exit││Target      gui/501/com.example.hotkeys                                       │"
 "│● application.com.example.App.1.2                         gui         934    -││State       ● running                                                         │"
 "│○ com.apple.example.agent                                 gui           -    -││PID         812                                                               │"
@@ -27,7 +27,7 @@ expression: "draw(&mut app, 160, 50).backend()"
 "│                                                                              ││                                                                              │"
 "│                                                                              ││                                                                              │"
 "│                                                                              │╰──────────────────────────────────────────────────────────────────────────────╯"
-"│                                                                              │╭ Logs: stdout │ unified ─────────────────────────────────────────── following ╮"
+"│                                                                              │╭[3] Logs: stdout │ unified ──────────────────────────────────────── following ╮"
 "│                                                                              ││Loading…                                                                      │"
 "│                                                                              ││                                                                              │"
 "│                                                                              ││                                                                              │"

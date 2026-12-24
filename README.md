@@ -38,6 +38,8 @@ Run it as yourself, not with `sudo`: root can't see your own agents.
 
 | Key | |
 |---|---|
+| `1` `2` `3` | go to the services, details or logs pane |
+| `[` `]` | previous, next tab of the current pane |
 | `Enter` | choose an action for the selected service |
 | `/`, `f`, `a` | search, filter, show Apple's services |
 | `s` `x` `r` | start, stop, restart |

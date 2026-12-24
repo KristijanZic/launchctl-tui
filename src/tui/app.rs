@@ -353,6 +353,9 @@ impl App {
             Command::PageUp => self.scroll(-self.page()),
             Command::Top => self.scroll(isize::MIN),
             Command::Bottom => self.scroll(isize::MAX),
+            Command::Focus(pane) => self.focus = pane,
+            Command::PreviousTab => return self.switch_tab(false),
+            Command::NextTab => return self.switch_tab(true),
             Command::FocusList => self.focus = Pane::List,
             Command::FocusRight => {
                 self.focus = match self.focus {
@@ -403,6 +406,21 @@ impl App {
             Command::Edit => return self.edit(),
         }
         None
+    }
+
+    /// Switch the focused pane's tab, wrapping around. The list has none.
+    fn switch_tab(&mut self, forward: bool) -> Option<Effect> {
+        match self.focus {
+            Pane::List => None,
+            // With two tabs, both directions lead to the other one.
+            Pane::Details => self.command(Command::TogglePlist),
+            Pane::Logs => {
+                let count = self.logs.sources.len().max(1);
+                let step = if forward { 1 } else { count - 1 };
+                self.logs.choice = (self.logs.choice + step) % count;
+                None
+            }
+        }
     }
 
     /// Undo one level of narrowing: the search first, then the filters.
