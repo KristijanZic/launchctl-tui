@@ -118,6 +118,8 @@ pub struct Areas {
     pub log_tabs: Vec<Rect>,
     pub log_text: Rect,
     pub modal: Rect,
+    /// The explanation under the keybinds.
+    pub about: Rect,
     /// Things to pick in the modal, by index.
     pub entries: Vec<(Rect, usize)>,
 }
@@ -647,12 +649,15 @@ impl App {
                 }
                 None
             }
-            Modal::Help(help) => {
-                if command != Some(Command::Help) {
-                    self.modal = Some(Modal::Help(help));
+            Modal::Help(help) => match (key.code, help.chosen()) {
+                (KeyCode::Enter, Some(chosen)) => self.command(chosen),
+                _ => {
+                    if command != Some(Command::Help) {
+                        self.modal = Some(Modal::Help(help));
+                    }
+                    None
                 }
-                None
-            }
+            },
         };
         effect.into_iter().collect()
     }
@@ -706,7 +711,7 @@ impl App {
         };
         self.dirty = true;
         if let Some(modal) = &mut self.modal {
-            modal.step(wheel);
+            modal.wheel(wheel);
         } else {
             match self.pane_at(at) {
                 // Unlike the keys, the wheel leaves the selection alone.
@@ -765,7 +770,8 @@ impl App {
             .find_map(|(area, index)| area.contains(at).then_some(*index));
         let Some(index) = entry else {
             // Clicking away closes anything but a question.
-            if matches!(modal, Modal::Dialog(_)) || self.areas.modal.contains(at) {
+            let inside = self.areas.modal.contains(at) || self.areas.about.contains(at);
+            if matches!(modal, Modal::Dialog(_)) || inside {
                 self.modal = Some(modal);
             }
             return None;
@@ -779,7 +785,12 @@ impl App {
                 self.modal = Some(Modal::Filters(Filters { cursor: index }));
                 None
             }
-            Modal::Help(_) => None,
+            // A click only highlights, to read about it first.
+            Modal::Help(mut help) => {
+                help.cursor = index;
+                self.modal = Some(Modal::Help(help));
+                None
+            }
         }
     }
 

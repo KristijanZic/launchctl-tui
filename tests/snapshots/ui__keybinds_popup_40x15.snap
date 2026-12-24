@@ -1,0 +1,19 @@
+---
+source: tests/ui.rs
+expression: "draw(&mut app, 40, 15).backend()"
+---
+"╭─Keybinds─────────────────────────────╮"
+"│     l  go right, then down to the lo │"
+"│                                      ▐"
+"│        ─── Act                       │"
+"│ Enter  choose an action for this ser │"
+"│     s  start the service             │"
+"│     x  stop the service (SIGTERM)    │"
+"╰──────────────────────────────────────╯"
+"╭──────────────────────────────────────╮"
+"│ Asks the service to exit, so it can  │"
+"│ clean up first. If its plist sets    │"
+"│ KeepAlive, launchd may start it      │"
+"│ again; unload it to keep it stopped. │"
+"╰──────────────────────────────────────╯"
+" Move: j/k | Run: Enter | Close: Esc    "

@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use launchctl_tui::{
     cli::Cli,
     launchd::{
+        actions::Action,
         backend::JobError,
         draft::{Draft, Review},
         logs::{LogEvent, LogLine, MAX_LINES, StyledText, parse_event},
@@ -1180,6 +1181,9 @@ async fn keybinds_popup() {
     let mut app = app(&[]).await;
     press(&mut app, KeyCode::Char('?'));
     insta::assert_snapshot!(draw(&mut app, 80, 24).backend());
+    type_text(&mut app, &"j".repeat(17));
+    insta::assert_snapshot!("keybinds_popup_explains", draw(&mut app, 80, 24).backend());
+    insta::assert_snapshot!("keybinds_popup_40x15", draw(&mut app, 40, 15).backend());
 }
 
 #[tokio::test]
@@ -1206,4 +1210,115 @@ async fn popup_titles_have_the_color_of_their_border() {
             assert_eq!((cell.symbol(), cell.fg), (c.to_string().as_str(), color));
         }
     }
+}
+
+#[tokio::test]
+async fn keybinds_can_be_highlighted_and_explained() {
+    let mut app = app_on("com.example.hotkeys").await;
+    press(&mut app, KeyCode::Char('?'));
+    let list = {
+        draw(&mut app, 100, 40);
+        app.areas.modal
+    };
+    // Every one can be reached, in the order shown, and is explained in full
+    // unless it speaks for itself.
+    for binding in BINDINGS {
+        let terminal = draw(&mut app, 100, 40);
+        let buffer = terminal.backend().buffer();
+        let row = |area: Rect, y: u16| -> String {
+            (area.left() + 2..area.right() - 2)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect()
+        };
+        let highlighted = (list.top()..list.bottom())
+            .find(|y| {
+                buffer[(list.x + 2, *y)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::REVERSED)
+            })
+            .expect("the highlight is in view");
+        assert!(row(list, highlighted).contains(binding.help));
+        assert_eq!(app.areas.modal, list, "nothing jumps around");
+        let about = app.areas.about;
+        let shown: Vec<String> = (about.top() + 1..about.bottom().max(1) - 1)
+            .map(|y| row(about, y).trim().to_owned())
+            .collect();
+        let expected = binding.command.about().unwrap_or("");
+        assert_eq!(shown.join(" "), expected, "{}", binding.help);
+        if !about.is_empty() {
+            assert_eq!((about.y, about.width), (list.bottom(), list.width));
+        }
+        press(&mut app, KeyCode::Char('j'));
+    }
+    // What the mouse does can be read but not run.
+    assert!(press(&mut app, KeyCode::Enter).is_empty());
+    assert!(matches!(app.modal, Some(Modal::Help(_))));
+    // Going back up ends at the first heading.
+    for _ in 0..100 {
+        press(&mut app, KeyCode::Char('k'));
+    }
+    let screen = draw(&mut app, 100, 40).backend().to_string();
+    assert!(screen.contains("─── Move"));
+}
+
+#[tokio::test]
+async fn enter_runs_the_highlighted_keybind() {
+    let open_on = async |command: Command| {
+        let mut app = app_on("com.example.hotkeys").await;
+        press(&mut app, KeyCode::Char('?'));
+        let index = BINDINGS.iter().position(|b| b.command == command).unwrap();
+        for _ in 0..index {
+            press(&mut app, KeyCode::Char('j'));
+        }
+        app
+    };
+    let mut app = open_on(Command::Focus(Pane::Logs)).await;
+    press(&mut app, KeyCode::Enter);
+    assert!(app.modal.is_none());
+    assert_eq!(app.focus, Pane::Logs);
+
+    // It still asks first where the key itself would.
+    let mut app = open_on(Command::Act(Action::Stop)).await;
+    assert!(press(&mut app, KeyCode::Enter).is_empty());
+    let effects = press(&mut app, KeyCode::Char('y'));
+    assert_eq!(
+        commands(&effects),
+        ["launchctl kill SIGTERM gui/501/com.example.hotkeys"]
+    );
+}
+
+#[tokio::test]
+async fn the_mouse_reads_keybinds_without_running_them() {
+    let mut app = app_on("com.example.hotkeys").await;
+    press(&mut app, KeyCode::Char('?'));
+    draw(&mut app, 100, 40);
+    let start = BINDINGS
+        .iter()
+        .position(|b| b.command == Command::Act(Action::Start))
+        .unwrap();
+    let (place, _) = *app.areas.entries.iter().find(|(_, i)| *i == start).unwrap();
+    assert!(click(&mut app, place).is_empty());
+    draw(&mut app, 100, 40);
+    let about = app.areas.about;
+    assert!(!about.is_empty());
+    // Clicking the explanation doesn't close anything.
+    click(&mut app, about);
+    let cursor = |app: &App| match &app.modal {
+        Some(Modal::Help(help)) => help.cursor,
+        _ => panic!("closed"),
+    };
+    assert_eq!(cursor(&app), start);
+
+    // The wheel scrolls to the end and back, leaving the highlight alone.
+    for _ in 0..50 {
+        mouse(&mut app, MouseEventKind::ScrollDown, place.x, place.y);
+    }
+    let screen = draw(&mut app, 100, 40).backend().to_string();
+    assert!(screen.contains("under the pointer"));
+    assert_eq!(cursor(&app), start);
+    mouse(&mut app, MouseEventKind::ScrollUp, place.x, place.y);
+    let screen = draw(&mut app, 100, 40).backend().to_string();
+    assert!(!screen.contains("under the pointer"));
+    press(&mut app, KeyCode::Char('j'));
+    assert_eq!(cursor(&app), start + 1);
 }

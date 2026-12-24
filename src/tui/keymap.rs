@@ -427,6 +427,101 @@ pub const BINDINGS: &[Binding] = &[
     ),
 ];
 
+/// What the mouse does, for the list of keybinds.
+pub const MOUSE: [(&str, &str); 4] = [
+    ("click", "select a service, pane, tab or choice"),
+    ("click", "copy a value in the details"),
+    ("drag", "copy text from the log"),
+    ("wheel", "scroll what is under the pointer"),
+];
+
+impl Command {
+    /// What there is to know beyond the short description, if anything.
+    pub fn about(self) -> Option<&'static str> {
+        let text = match self {
+            Self::Down | Self::Up | Self::PageDown | Self::PageUp | Self::Top | Self::Bottom => {
+                return None;
+            }
+            Self::Focus(_) | Self::FocusNext | Self::FocusPrevious | Self::FocusList => {
+                return None;
+            }
+            Self::CopyPlistPath | Self::Help => return None,
+            Self::FocusRight => {
+                "Goes from the services to the details, and from there to the logs."
+            }
+            Self::PreviousTab | Self::NextTab => {
+                "In the details, switches between Details and Plist. In the logs, switches between the service's logs. The services pane has no tabs."
+            }
+            Self::Menu => {
+                "Lists everything that can be done to the selected service, with the reason next to whatever isn't possible right now."
+            }
+            Self::Act(Action::Start) => {
+                "Runs a loaded service now, without waiting for its schedule or trigger."
+            }
+            Self::Act(Action::Stop) => {
+                "Asks the service to exit, so it can clean up first. If its plist sets KeepAlive, launchd may start it again; unload it to keep it stopped."
+            }
+            Self::Act(Action::Kill) => {
+                "Ends the service at once, without letting it clean up or save. For when stopping it doesn't work."
+            }
+            Self::Act(Action::Restart) => {
+                "Stops the service if it is running, then starts it. A changed plist isn't read again; reload the service for that."
+            }
+            Self::Act(Action::Load) => {
+                "Makes launchd read the plist and manage the service, starting it if the plist says so. A disabled service is enabled first."
+            }
+            Self::Act(Action::Unload) => {
+                "Stops the service and makes launchd forget it. Unless it is disabled, it loads again at the next login or restart."
+            }
+            Self::Act(Action::Reload) => {
+                "Unloads the service and loads it again, which stops it if it is running. launchd only reads a plist when loading it."
+            }
+            Self::Act(Action::Enable) => {
+                "Allows launchd to load the service again. This doesn't load or start it by itself."
+            }
+            Self::Act(Action::Disable) => {
+                "Keeps launchd from loading the service again, even after a restart. If it is loaded now, it stays loaded until you unload it."
+            }
+            Self::Edit => {
+                "Opens a copy in $VISUAL or $EDITOR. It replaces the plist only if it is valid and you confirm."
+            }
+            Self::Search => {
+                "The letters you type don't have to be next to each other in the label. Enter keeps the results and Esc clears them."
+            }
+            Self::Filters => {
+                "Lists only services in the states you check, such as failed or disabled, and from the sources you check."
+            }
+            Self::ToggleHidden => {
+                "Apple's services are part of macOS and can't be changed. Submitted jobs were handed to launchd by a running app, without a plist."
+            }
+            Self::Back => {
+                "Clears one of them each time. With neither in use, goes to the services pane."
+            }
+            Self::TogglePlist => "Works from any pane, without going to the details.",
+            Self::NextLog => {
+                "Works from any pane, without going to the logs. The unified log is the one macOS keeps for all programs, narrowed down to this service."
+            }
+            Self::ToggleFollow => {
+                "Following keeps the newest lines in view. Scrolling up pauses too, so the text holds still while you read."
+            }
+            Self::OpenLog => {
+                "Opens the whole log file. For the unified log, opens the lines loaded so far. Uses less if $PAGER isn't set."
+            }
+            Self::CopyLogPath => {
+                "Copies the path of the log shown in the logs pane. The unified log isn't a file, so it has no path."
+            }
+            Self::Refresh => "The list also refreshes by itself every 2 seconds.",
+            Self::Palette => {
+                "Type part of what a command does to find it, then press Enter to run it."
+            }
+            Self::Quit => {
+                "If a change is still being made, waits for it to finish. Press it again to quit at once."
+            }
+        };
+        Some(text)
+    }
+}
+
 /// Footer hints for a pane: `(name, keys)`, most useful first. The last one
 /// leads to all the others.
 pub fn hints(pane: Pane) -> Vec<(&'static str, &'static str)> {

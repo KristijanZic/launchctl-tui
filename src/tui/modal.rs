@@ -18,7 +18,7 @@ use crate::{
     },
 };
 
-use super::keymap::{BINDINGS, Binding, Command};
+use super::keymap::{BINDINGS, Binding, Command, MOUSE};
 
 #[derive(Debug)]
 pub enum Modal {
@@ -37,17 +37,32 @@ impl Modal {
             Self::Dialog(_) => vec![("First choice", "Enter")],
             Self::Palette(_) => vec![("Move", "↑/↓"), ("Run", "Enter"), ("Close", "Esc")],
             Self::Filters(_) => vec![("Move", "j/k"), ("Toggle", "Space"), ("Close", "Esc")],
-            Self::Help(_) => vec![("Scroll", "j/k"), ("Close", "Esc")],
+            Self::Help(_) => vec![("Move", "j/k"), ("Run", "Enter"), ("Close", "Esc")],
         }
     }
 
-    /// Move the cursor, or scroll.
+    /// The wheel turned.
+    pub fn wheel(&mut self, by: isize) {
+        match self {
+            // Long enough to read around in, so leave the highlight alone.
+            Self::Help(help) => {
+                help.wheeled = true;
+                help.scroll = help.scroll.saturating_add_signed(by);
+            }
+            _ => self.step(by),
+        }
+    }
+
+    /// Move the cursor.
     pub fn step(&mut self, by: isize) {
         let (cursor, count) = match self {
             Self::Menu(menu) => (&mut menu.cursor, Menu::COMMANDS.len()),
             Self::Palette(palette) => (&mut palette.cursor, palette.found.len()),
             Self::Filters(filters) => (&mut filters.cursor, Filters::COUNT),
-            Self::Help(help) => (&mut help.scroll, help.max_scroll + 1),
+            Self::Help(help) => {
+                help.wheeled = false;
+                (&mut help.cursor, Help::COUNT)
+            }
             Self::Dialog(_) => return,
         };
         *cursor = cursor
@@ -157,11 +172,24 @@ impl Filters {
     const COUNT: usize = Filter::ALL.len() + Source::ALL.len();
 }
 
+/// Every keybind, then what the mouse does.
 #[derive(Debug, Default)]
 pub struct Help {
+    /// Index into `BINDINGS`, and past its end into `MOUSE`.
+    pub cursor: usize,
+    /// Lines above the first one in view.
     pub scroll: usize,
-    /// How far it can scroll, from the last draw.
-    pub max_scroll: usize,
+    /// The wheel was used last, so the highlight may be out of view.
+    pub wheeled: bool,
+}
+
+impl Help {
+    const COUNT: usize = BINDINGS.len() + MOUSE.len();
+
+    /// The highlighted command, unless it is something the mouse does.
+    pub fn chosen(&self) -> Option<Command> {
+        BINDINGS.get(self.cursor).map(|binding| binding.command)
+    }
 }
 
 #[derive(Debug, Clone)]
