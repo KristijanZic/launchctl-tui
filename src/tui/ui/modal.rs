@@ -7,11 +7,12 @@ use ratatui::{
 };
 
 use crate::{
-    launchd::model::Service,
+    cli::Filter,
+    launchd::model::Source,
     tui::{
         app::App,
-        keymap,
-        modal::{Dialog, Menu, Modal, Toast},
+        keymap::{self, BINDINGS, Group},
+        modal::{Dialog, Filters, Help, Menu, Modal, Palette, Toast},
     },
 };
 
@@ -21,46 +22,218 @@ use super::wrap::wrap;
 const TEXT: u16 = 68;
 
 /// Draw whatever covers the panes.
-pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    match &app.modal {
-        Some(Modal::Menu(menu)) => {
-            if let Some(service) = app.selected() {
-                draw_menu(frame, area, menu, service);
-            }
+pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
+    // Taken out while drawing, which also needs the rest of the app.
+    if let Some(mut modal) = app.modal.take() {
+        match &mut modal {
+            Modal::Menu(menu) => draw_menu(frame, area, menu, app),
+            Modal::Dialog(dialog) => draw_dialog(frame, area, dialog, app),
+            Modal::Palette(palette) => draw_palette(frame, area, palette, app),
+            Modal::Filters(filters) => draw_filters(frame, area, filters, app),
+            Modal::Help(help) => draw_help(frame, area, help, app),
         }
-        Some(Modal::Dialog(dialog)) => draw_dialog(frame, area, dialog),
-        None => {}
+        app.modal = Some(modal);
     }
     if let Some(toast) = &app.toast {
         draw_toast(frame, area, toast);
     }
 }
 
-fn draw_menu(frame: &mut Frame, area: Rect, menu: &Menu, service: &Service) {
+/// A box of lines, some of which can be picked.
+struct Picker<'a> {
+    title: &'a str,
+    color: Color,
+    /// Stays in place when the rest scrolls.
+    header: Option<Line<'a>>,
+    /// Each line, with its index if it can be picked.
+    lines: Vec<(Option<usize>, Line<'a>)>,
+    /// The picked line to highlight and keep in view.
+    cursor: Option<usize>,
+    /// Lines to skip when there is no cursor.
+    scroll: usize,
+}
+
+impl Picker<'_> {
+    /// Returns how many lines didn't fit.
+    fn draw(self, frame: &mut Frame, area: Rect, app: &mut App) -> usize {
+        let above = usize::from(self.header.is_some());
+        let room = usize::from(area.height).saturating_sub(2 + above).max(1);
+        let hidden = self.lines.len().saturating_sub(room);
+        let current = self
+            .lines
+            .iter()
+            .position(|(index, _)| index.is_some() && *index == self.cursor);
+        let skip = match current {
+            Some(line) => (line + 1).saturating_sub(room),
+            None => self.scroll,
+        }
+        .min(hidden);
+
+        let widths = self.lines.iter().map(|(_, line)| line.width());
+        let widest = widths.chain(self.header.iter().map(Line::width)).max();
+        let widest = widest.unwrap_or(0).max(self.title.chars().count() + 2);
+        let mut lines: Vec<Line> = self.header.into_iter().collect();
+        let mut picks = Vec::new();
+        for (row, (index, line)) in self.lines.into_iter().skip(skip).take(room).enumerate() {
+            picks.extend(index.map(|index| (row + above, index)));
+            lines.push(if index.is_some() && index == self.cursor {
+                line.reversed()
+            } else {
+                line
+            });
+        }
+        let (width, height) = (cells(widest + 4), cells(lines.len() + 2));
+        let area = area.centered(Constraint::Length(width), Constraint::Length(height));
+        for (row, index) in picks {
+            let entry = Rect::new(area.x, area.y + 1 + cells(row), area.width, 1);
+            app.areas.entries.push((entry.intersection(area), index));
+        }
+        app.areas.modal = area;
+        render(frame, area, self.title, lines, self.color);
+        hidden
+    }
+}
+
+fn draw_menu(frame: &mut Frame, area: Rect, menu: &Menu, app: &mut App) {
+    let Some(service) = app.selected() else {
+        return;
+    };
     let width = text_width(area);
+    let title = service.id.label.clone();
     let lines = Menu::COMMANDS
         .iter()
         .enumerate()
         .map(|(index, &command)| {
             let (name, problem) = Menu::entry(command, service);
-            let key = keymap::keys_for(command).unwrap_or(" ");
-            let mut line = match problem {
-                None => Line::from(vec![format!("{key} ").cyan().bold(), name.into()]),
+            let key = keymap::keys_for(command);
+            let line = match problem {
+                None => Line::from(vec![format!("{key:1} ").cyan().bold(), name.into()]),
                 Some(problem) => {
-                    let text = format!("{key} {name:<11}{problem}");
+                    let text = format!("{key:1} {name:<11}{problem}");
                     Line::from(clip(&text, width)).dark_gray()
                 }
             };
-            if index == menu.cursor {
-                line = line.reversed();
-            }
-            line
+            (Some(index), line)
         })
         .collect();
-    draw_box(frame, area, &service.id.label, lines, Color::Cyan);
+    let picker = Picker {
+        title: &title,
+        color: Color::Cyan,
+        header: None,
+        lines,
+        cursor: Some(menu.cursor),
+        scroll: 0,
+    };
+    picker.draw(frame, area, app);
 }
 
-fn draw_dialog(frame: &mut Frame, area: Rect, dialog: &Dialog) {
+fn draw_palette(frame: &mut Frame, area: Rect, palette: &Palette, app: &mut App) {
+    let width = text_width(area).min(56);
+    let mut lines: Vec<_> = palette
+        .entries()
+        .enumerate()
+        .map(|(index, binding)| {
+            let room = width.saturating_sub(7);
+            let help = clip(binding.help, room);
+            let line = Line::from(vec![
+                format!("{help:<room$} ").into(),
+                format!("{:>5} ", binding.keys_text).cyan(),
+            ]);
+            (Some(index), line)
+        })
+        .collect();
+    if lines.is_empty() {
+        lines.push((None, Line::from("No such command").dark_gray()));
+    }
+    let picker = Picker {
+        title: "Commands",
+        color: Color::Cyan,
+        header: Some(Line::from(vec![
+            "> ".cyan(),
+            format!("{}▏", palette.query).into(),
+        ])),
+        lines,
+        cursor: Some(palette.cursor),
+        scroll: 0,
+    };
+    picker.draw(frame, area, app);
+}
+
+fn draw_filters(frame: &mut Frame, area: Rect, filters: &Filters, app: &mut App) {
+    let heading = |text: &'static str| (None, Line::from(text).dark_gray());
+    let entry = |index: usize, on: bool, name: &str| {
+        let mark = if on { "x" } else { " " };
+        let mut name = name.to_owned();
+        if let Some(first) = name.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        (Some(index), Line::from(format!("[{mark}] {name}")))
+    };
+    let mut lines = vec![heading("State (none checked: all)")];
+    for (index, filter) in Filter::ALL.into_iter().enumerate() {
+        lines.push(entry(index, app.filters.contains(&filter), filter.name()));
+    }
+    lines.push(heading("Source"));
+    for (index, source) in Source::ALL.into_iter().enumerate() {
+        let index = index + Filter::ALL.len();
+        lines.push(entry(
+            index,
+            app.sources.contains(&source),
+            source.describe(),
+        ));
+    }
+    let picker = Picker {
+        title: "Filter",
+        color: Color::Cyan,
+        header: None,
+        lines,
+        cursor: Some(filters.cursor),
+        scroll: 0,
+    };
+    picker.draw(frame, area, app);
+}
+
+fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
+    let mut lines = Vec::new();
+    let mut section = |title: &'static str, entries: Vec<(&'static str, &'static str)>| {
+        if !lines.is_empty() {
+            lines.push((None, Line::default()));
+        }
+        lines.push((None, Line::from(title).bold()));
+        for (keys, text) in entries {
+            let line = Line::from(vec![format!("{keys:<6} ").cyan(), text.into()]);
+            lines.push((None, line));
+        }
+    };
+    for group in Group::ALL {
+        let bindings = BINDINGS.iter().filter(|binding| binding.group == group);
+        section(
+            group.title(),
+            bindings.map(|b| (b.keys_text, b.help)).collect(),
+        );
+    }
+    section(
+        "Mouse",
+        vec![
+            ("click", "select a service, pane, tab or choice"),
+            ("", "copy a value in the details"),
+            ("drag", "copy text from the log"),
+            ("wheel", "scroll what is under the pointer"),
+        ],
+    );
+    let picker = Picker {
+        title: "Help",
+        color: Color::Cyan,
+        header: None,
+        lines,
+        cursor: None,
+        scroll: help.scroll,
+    };
+    help.max_scroll = picker.draw(frame, area, app);
+    help.scroll = help.scroll.min(help.max_scroll);
+}
+
+fn draw_dialog(frame: &mut Frame, area: Rect, dialog: &Dialog, app: &mut App) {
     let width = text_width(area);
     let mut lines = Vec::new();
     for text in &dialog.text {
@@ -71,17 +244,18 @@ fn draw_dialog(frame: &mut Frame, area: Rect, dialog: &Dialog) {
             lines.push(Line::default());
         }
         for command in &dialog.commands {
-            let styled = format!("$ {command}")
-                .chars()
-                .map(|c| (c, Style::new().cyan()))
-                .collect::<Vec<_>>();
-            lines.extend(wrap(styled, width, usize::MAX));
+            let command = format!("$ {command}");
+            lines.extend(wrap(
+                command.chars().map(|c| (c, Style::new().cyan())),
+                width,
+            ));
         }
     }
     // On a small screen, lose text rather than the choices.
     let room = usize::from(area.height).saturating_sub(dialog.choices.len() + 3);
     lines.truncate(room);
     lines.push(Line::default());
+    let mut lines: Vec<_> = lines.into_iter().map(|line| (None, line)).collect();
     for (index, choice) in dialog.choices.iter().enumerate() {
         let mut spans = vec![
             Span::from(format!("{} ", choice.key)).cyan().bold(),
@@ -90,9 +264,17 @@ fn draw_dialog(frame: &mut Frame, area: Rect, dialog: &Dialog) {
         if index == 0 {
             spans.push(" (Enter)".dark_gray());
         }
-        lines.push(Line::from(spans));
+        lines.push((Some(index), Line::from(spans)));
     }
-    draw_box(frame, area, &dialog.title, lines, Color::Yellow);
+    let picker = Picker {
+        title: &dialog.title,
+        color: Color::Yellow,
+        header: None,
+        lines,
+        cursor: None,
+        scroll: 0,
+    };
+    picker.draw(frame, area, app);
 }
 
 fn draw_toast(frame: &mut Frame, area: Rect, toast: &Toast) {
@@ -105,7 +287,8 @@ fn draw_toast(frame: &mut Frame, area: Rect, toast: &Toast) {
     for text in toast.text.lines() {
         lines.extend(paragraph(text, text_width(area)));
     }
-    let (width, height) = box_size(&lines, 0);
+    let widest = lines.iter().map(Line::width).max().unwrap_or(0);
+    let (width, height) = (cells(widest + 4), cells(lines.len() + 2));
     let bottom_right = Rect {
         x: area.right().saturating_sub(width),
         y: area.bottom().saturating_sub(height),
@@ -115,18 +298,9 @@ fn draw_toast(frame: &mut Frame, area: Rect, toast: &Toast) {
     render(frame, bottom_right.intersection(area), "", lines, color);
 }
 
-fn draw_box(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, color: Color) {
-    let (width, height) = box_size(&lines, title.chars().count() + 2);
-    let centered = area.centered(Constraint::Length(width), Constraint::Length(height));
-    render(frame, centered, title, lines, color);
-}
-
-/// Size of a box around `lines`, with room for borders and padding.
-fn box_size(lines: &[Line], title: usize) -> (u16, u16) {
-    let widest = lines.iter().map(Line::width).max().unwrap_or(0).max(title);
-    // Text is wrapped to fit, so neither can overflow in practice.
-    let fit = |cells: usize| u16::try_from(cells).unwrap_or(u16::MAX);
-    (fit(widest + 4), fit(lines.len() + 2))
+/// A count of cells that may not fit in a `u16`.
+fn cells(count: usize) -> u16 {
+    u16::try_from(count).unwrap_or(u16::MAX)
 }
 
 fn render(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, color: Color) {
@@ -159,7 +333,7 @@ fn paragraph(text: &str, width: usize) -> Vec<Line<'static>> {
         }
         line.push_str(word);
         if Span::from(line.as_str()).width() > width {
-            let mut parts = wrap(line.chars().map(|c| (c, Style::new())), width, usize::MAX);
+            let mut parts = wrap(line.chars().map(|c| (c, Style::new())), width);
             line = parts.pop().map(|part| part.to_string()).unwrap_or_default();
             lines.extend(parts);
         }

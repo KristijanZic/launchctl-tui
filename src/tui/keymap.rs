@@ -1,4 +1,5 @@
-//! The single source of truth for key bindings.
+//! The single source of truth for key bindings: the keyboard, footer, help
+//! and command palette all read this table.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -14,48 +15,68 @@ pub enum Command {
     PageUp,
     Top,
     Bottom,
-    FocusList,
-    FocusRight,
     FocusNext,
     FocusPrevious,
+    FocusList,
+    FocusRight,
+    Menu,
+    Edit,
+    Search,
+    Filters,
+    ToggleHidden,
+    Back,
     TogglePlist,
     NextLog,
     ToggleFollow,
     OpenLog,
-    Menu,
-    Act(Action),
-    Edit,
-    Search,
-    ToggleHidden,
-    Back,
+    CopyPlistPath,
+    CopyLogPath,
     Refresh,
+    Palette,
+    Help,
     Quit,
+    Act(Action),
 }
 
-/// When the footer mentions a binding.
+/// When the footer mentions a binding, and in which words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Footer {
-    Always,
-    In(Pane),
+    Always(&'static str),
+    In(Pane, &'static str),
     Never,
 }
 
-impl Footer {
-    pub fn shows_in(self, pane: Pane) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Move,
+    Act,
+    Find,
+    View,
+    Other,
+}
+
+impl Group {
+    pub const ALL: [Self; 5] = [Self::Move, Self::Act, Self::Find, Self::View, Self::Other];
+
+    pub fn title(self) -> &'static str {
         match self {
-            Self::Always => true,
-            Self::In(only) => only == pane,
-            Self::Never => false,
+            Self::Move => "Move",
+            Self::Act => "Act",
+            Self::Find => "Find",
+            Self::View => "View",
+            Self::Other => "Other",
         }
     }
 }
 
 pub struct Binding {
     pub command: Command,
+    /// Empty for commands that only the menu and palette offer.
     keys: &'static [(KeyModifiers, KeyCode)],
-    /// How the keys are written for the user.
+    /// How the main key is written for the user.
     pub keys_text: &'static str,
     pub help: &'static str,
+    pub group: Group,
     pub footer: Footer,
 }
 
@@ -67,6 +88,7 @@ const fn binding(
     keys: &'static [(KeyModifiers, KeyCode)],
     keys_text: &'static str,
     help: &'static str,
+    group: Group,
     footer: Footer,
 ) -> Binding {
     Binding {
@@ -74,6 +96,7 @@ const fn binding(
         keys,
         keys_text,
         help,
+        group,
         footer,
     }
 }
@@ -82,169 +105,33 @@ pub const BINDINGS: &[Binding] = &[
     binding(
         Command::Down,
         &[(NONE, KeyCode::Char('j')), (NONE, KeyCode::Down)],
-        "j/k",
-        "move",
-        Footer::Always,
+        "j",
+        "move down",
+        Group::Move,
+        Footer::Never,
     ),
     binding(
         Command::Up,
         &[(NONE, KeyCode::Char('k')), (NONE, KeyCode::Up)],
         "k",
-        "up",
+        "move up",
+        Group::Move,
         Footer::Never,
     ),
     binding(
-        Command::FocusNext,
-        &[(NONE, KeyCode::Tab)],
-        "Tab",
-        "pane",
+        Command::PageDown,
+        &[(NONE, KeyCode::PageDown), (CTRL, KeyCode::Char('d'))],
+        "PgDn",
+        "move down a page",
+        Group::Move,
         Footer::Never,
     ),
     binding(
-        Command::FocusPrevious,
-        &[(NONE, KeyCode::BackTab)],
-        "S-Tab",
-        "previous pane",
-        Footer::Never,
-    ),
-    binding(
-        Command::Menu,
-        &[(NONE, KeyCode::Enter)],
-        "Enter",
-        "actions",
-        Footer::Always,
-    ),
-    binding(
-        Command::Act(Action::Start),
-        &[(NONE, KeyCode::Char('s'))],
-        "s",
-        "start",
-        Footer::Never,
-    ),
-    binding(
-        Command::Act(Action::Stop),
-        &[(NONE, KeyCode::Char('x'))],
-        "x",
-        "stop",
-        Footer::Never,
-    ),
-    binding(
-        Command::Act(Action::Kill),
-        &[(NONE, KeyCode::Char('X'))],
-        "X",
-        "kill",
-        Footer::Never,
-    ),
-    binding(
-        Command::Act(Action::Restart),
-        &[(NONE, KeyCode::Char('r'))],
-        "r",
-        "restart",
-        Footer::Never,
-    ),
-    binding(
-        Command::Act(Action::Load),
-        &[(NONE, KeyCode::Char('b'))],
-        "b",
-        "load",
-        Footer::Never,
-    ),
-    binding(
-        Command::Act(Action::Unload),
-        &[(NONE, KeyCode::Char('B'))],
-        "B",
-        "unload",
-        Footer::Never,
-    ),
-    binding(
-        Command::Act(Action::Enable),
-        &[(NONE, KeyCode::Char('E'))],
-        "E",
-        "enable",
-        Footer::Never,
-    ),
-    binding(
-        Command::Act(Action::Disable),
-        &[(NONE, KeyCode::Char('D'))],
-        "D",
-        "disable",
-        Footer::Never,
-    ),
-    binding(
-        Command::Edit,
-        &[(NONE, KeyCode::Char('e'))],
-        "e",
-        "edit the plist",
-        Footer::Never,
-    ),
-    binding(
-        Command::Search,
-        &[(NONE, KeyCode::Char('/'))],
-        "/",
-        "search",
-        Footer::In(Pane::List),
-    ),
-    binding(
-        Command::ToggleHidden,
-        &[(NONE, KeyCode::Char('a'))],
-        "a",
-        "Apple",
-        Footer::In(Pane::List),
-    ),
-    binding(
-        Command::TogglePlist,
-        &[(NONE, KeyCode::Char('p'))],
-        "p",
-        "plist",
-        Footer::Always,
-    ),
-    binding(
-        Command::NextLog,
-        &[(NONE, KeyCode::Char('t'))],
-        "t",
-        "next log",
-        Footer::Always,
-    ),
-    binding(
-        Command::ToggleFollow,
-        &[(NONE, KeyCode::Char('F'))],
-        "F",
-        "follow",
-        Footer::In(Pane::Logs),
-    ),
-    binding(
-        Command::OpenLog,
-        &[(NONE, KeyCode::Char('o'))],
-        "o",
-        "pager",
-        Footer::Always,
-    ),
-    binding(
-        Command::Quit,
-        &[(NONE, KeyCode::Char('q')), (CTRL, KeyCode::Char('c'))],
-        "q",
-        "quit",
-        Footer::Always,
-    ),
-    binding(
-        Command::Refresh,
-        &[(CTRL, KeyCode::Char('r'))],
-        "^R",
-        "refresh",
-        Footer::Never,
-    ),
-    binding(
-        Command::FocusList,
-        &[(NONE, KeyCode::Char('h')), (NONE, KeyCode::Left)],
-        "h",
-        "go to the list",
-        Footer::Never,
-    ),
-    binding(
-        Command::FocusRight,
-        &[(NONE, KeyCode::Char('l')), (NONE, KeyCode::Right)],
-        "l",
-        "go right, then down to the logs",
+        Command::PageUp,
+        &[(NONE, KeyCode::PageUp), (CTRL, KeyCode::Char('u'))],
+        "PgUp",
+        "move up a page",
+        Group::Move,
         Footer::Never,
     ),
     binding(
@@ -252,6 +139,7 @@ pub const BINDINGS: &[Binding] = &[
         &[(NONE, KeyCode::Char('g')), (NONE, KeyCode::Home)],
         "g",
         "go to the top",
+        Group::Move,
         Footer::Never,
     ),
     binding(
@@ -259,37 +147,262 @@ pub const BINDINGS: &[Binding] = &[
         &[(NONE, KeyCode::Char('G')), (NONE, KeyCode::End)],
         "G",
         "go to the bottom",
+        Group::Move,
         Footer::Never,
     ),
     binding(
-        Command::PageDown,
-        &[(NONE, KeyCode::PageDown), (CTRL, KeyCode::Char('d'))],
-        "PgDn",
-        "page down",
+        Command::FocusNext,
+        &[(NONE, KeyCode::Tab)],
+        "Tab",
+        "go to the next pane",
+        Group::Move,
         Footer::Never,
     ),
     binding(
-        Command::PageUp,
-        &[(NONE, KeyCode::PageUp), (CTRL, KeyCode::Char('u'))],
-        "PgUp",
-        "page up",
+        Command::FocusPrevious,
+        &[(NONE, KeyCode::BackTab)],
+        "S-Tab",
+        "go to the previous pane",
+        Group::Move,
         Footer::Never,
+    ),
+    binding(
+        Command::FocusList,
+        &[(NONE, KeyCode::Char('h')), (NONE, KeyCode::Left)],
+        "h",
+        "go to the list",
+        Group::Move,
+        Footer::Never,
+    ),
+    binding(
+        Command::FocusRight,
+        &[(NONE, KeyCode::Char('l')), (NONE, KeyCode::Right)],
+        "l",
+        "go right, then down to the logs",
+        Group::Move,
+        Footer::Never,
+    ),
+    binding(
+        Command::Menu,
+        &[(NONE, KeyCode::Enter)],
+        "Enter",
+        "choose an action for this service",
+        Group::Act,
+        Footer::In(Pane::List, "actions"),
+    ),
+    binding(
+        Command::Act(Action::Start),
+        &[(NONE, KeyCode::Char('s'))],
+        "s",
+        "start the service",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Stop),
+        &[(NONE, KeyCode::Char('x'))],
+        "x",
+        "stop the service (SIGTERM)",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Kill),
+        &[(NONE, KeyCode::Char('X'))],
+        "X",
+        "kill the service (SIGKILL)",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Restart),
+        &[(NONE, KeyCode::Char('r'))],
+        "r",
+        "restart the service",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Load),
+        &[(NONE, KeyCode::Char('b'))],
+        "b",
+        "load the service (bootstrap)",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Unload),
+        &[(NONE, KeyCode::Char('B'))],
+        "B",
+        "unload the service (bootout)",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Reload),
+        &[],
+        "",
+        "reload the service after its plist changed",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Enable),
+        &[(NONE, KeyCode::Char('E'))],
+        "E",
+        "enable the service",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Act(Action::Disable),
+        &[(NONE, KeyCode::Char('D'))],
+        "D",
+        "disable the service",
+        Group::Act,
+        Footer::Never,
+    ),
+    binding(
+        Command::Edit,
+        &[(NONE, KeyCode::Char('e'))],
+        "e",
+        "edit the plist",
+        Group::Act,
+        Footer::In(Pane::Details, "edit"),
+    ),
+    binding(
+        Command::Search,
+        &[(NONE, KeyCode::Char('/'))],
+        "/",
+        "search by label",
+        Group::Find,
+        Footer::In(Pane::List, "search"),
+    ),
+    binding(
+        Command::Filters,
+        &[(NONE, KeyCode::Char('f'))],
+        "f",
+        "filter by state and source",
+        Group::Find,
+        Footer::In(Pane::List, "filter"),
+    ),
+    binding(
+        Command::ToggleHidden,
+        &[(NONE, KeyCode::Char('a'))],
+        "a",
+        "show or hide Apple and submitted jobs",
+        Group::Find,
+        Footer::In(Pane::List, "Apple"),
     ),
     binding(
         Command::Back,
         &[(NONE, KeyCode::Esc)],
         "Esc",
-        "clear search, then filters",
+        "clear the search, then the filters",
+        Group::Find,
         Footer::Never,
+    ),
+    binding(
+        Command::TogglePlist,
+        &[(NONE, KeyCode::Char('p'))],
+        "p",
+        "switch between details and plist",
+        Group::View,
+        Footer::In(Pane::Details, "plist"),
+    ),
+    binding(
+        Command::NextLog,
+        &[(NONE, KeyCode::Char('t'))],
+        "t",
+        "switch between stdout, stderr and unified log",
+        Group::View,
+        Footer::In(Pane::Logs, "next log"),
+    ),
+    binding(
+        Command::ToggleFollow,
+        &[(NONE, KeyCode::Char('F'))],
+        "F",
+        "follow or pause the log",
+        Group::View,
+        Footer::In(Pane::Logs, "follow"),
+    ),
+    binding(
+        Command::OpenLog,
+        &[(NONE, KeyCode::Char('o'))],
+        "o",
+        "open the log in $PAGER",
+        Group::View,
+        Footer::In(Pane::Logs, "pager"),
+    ),
+    binding(
+        Command::CopyPlistPath,
+        &[(NONE, KeyCode::Char('y'))],
+        "y",
+        "copy the plist path",
+        Group::Other,
+        Footer::In(Pane::Details, "copy path"),
+    ),
+    binding(
+        Command::CopyLogPath,
+        &[(NONE, KeyCode::Char('Y'))],
+        "Y",
+        "copy the log path",
+        Group::Other,
+        Footer::In(Pane::Logs, "copy path"),
+    ),
+    binding(
+        Command::Refresh,
+        &[(CTRL, KeyCode::Char('r'))],
+        "^R",
+        "refresh now",
+        Group::Other,
+        Footer::Never,
+    ),
+    binding(
+        Command::Palette,
+        &[(CTRL, KeyCode::Char('p'))],
+        "^P",
+        "find any command",
+        Group::Other,
+        Footer::Always("commands"),
+    ),
+    binding(
+        Command::Help,
+        &[(NONE, KeyCode::Char('?'))],
+        "?",
+        "show this help",
+        Group::Other,
+        Footer::Never,
+    ),
+    binding(
+        Command::Quit,
+        &[(NONE, KeyCode::Char('q')), (CTRL, KeyCode::Char('c'))],
+        "q",
+        "quit",
+        Group::Other,
+        Footer::Always("quit"),
     ),
 ];
 
-/// How to write the key for a command, if it has one.
-pub fn keys_for(command: Command) -> Option<&'static str> {
+/// Footer hints for a pane: `(keys, words)`.
+pub fn hints(pane: Pane) -> Vec<(&'static str, &'static str)> {
+    // One hint for a pair of bindings, then the way to all the others, which
+    // must survive on a narrow screen.
+    let mut hints = vec![("j/k", "move"), (keys_for(Command::Help), "help")];
+    hints.extend(BINDINGS.iter().filter_map(|binding| match binding.footer {
+        Footer::Always(hint) => Some((binding.keys_text, hint)),
+        Footer::In(only, hint) if only == pane => Some((binding.keys_text, hint)),
+        _ => None,
+    }));
+    hints
+}
+
+/// How to write the key for a command. Empty if it has none.
+pub fn keys_for(command: Command) -> &'static str {
     BINDINGS
         .iter()
         .find(|binding| binding.command == command)
-        .map(|binding| binding.keys_text)
+        .map_or("", |binding| binding.keys_text)
 }
 
 pub fn lookup(key: KeyEvent) -> Option<Command> {

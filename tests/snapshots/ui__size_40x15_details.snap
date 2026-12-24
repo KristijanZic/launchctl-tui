@@ -1,0 +1,19 @@
+---
+source: tests/ui.rs
+expression: "draw(&mut app, 40, 15).backend()"
+---
+"╭ Details │ Plist ─────────────────────╮"
+"│Target      gui/501/com.example.hotkey│"
+"│            s                         │"
+"│State       ● running                 │"
+"│PID         812                       │"
+"│Last exit   never exited              │"
+"│Enabled     yes                       │"
+"│Source      User agent                │"
+"│Path        /fixtures/user-agents/com.│"
+"│            example.hotkeys.plist     │"
+"│                                      │"
+"│Arguments   /bin/sh                   │"
+"│            -c                        │"
+"╰──────────────────────────────────────╯"
+" j/k move  ? help  e edit  p plist      "

@@ -46,6 +46,14 @@ pub enum Filter {
 }
 
 impl Filter {
+    pub const ALL: [Self; 5] = [
+        Self::Running,
+        Self::Stopped,
+        Self::Failed,
+        Self::Unloaded,
+        Self::Disabled,
+    ];
+
     pub fn matches(self, service: &Service) -> bool {
         match self {
             Self::Running => service.state() == State::Running,

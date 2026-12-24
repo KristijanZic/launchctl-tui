@@ -7,16 +7,20 @@ use ratatui::{
 };
 
 use crate::{
-    launchd::model::{LastExit, Service, State},
+    launchd::model::{LastExit, Service, Source, State},
     tui::app::{App, Pane},
 };
 
 use super::{pane, state_glyph};
 
+/// Below this width only the most useful columns are shown.
+const COMPACT: u16 = 44;
+
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let block = pane(title(app), app.focus == Pane::List);
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    app.areas.list = area;
 
     let [header, body] =
         Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
@@ -32,25 +36,36 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         return frame.render_widget(Paragraph::new(empty_message(app)).dark_gray(), inner);
     }
 
-    // State, label, domain, disabled, PID, exit.
-    let widths = [
-        Constraint::Length(1),
-        Constraint::Fill(1),
-        Constraint::Length(4),
-        Constraint::Length(3),
-        Constraint::Length(6),
-        Constraint::Length(4),
-    ];
-    let label_width = usize::from(inner.width).saturating_sub(1 + 4 + 3 + 6 + 4 + 5);
-    let titles = Row::new([
-        Cell::from(""),
-        Cell::from("Label"),
-        Cell::from("Dom"),
-        Cell::from(""),
+    app.areas.rows = body;
+    // On a narrow screen, spend the width on the label.
+    let compact = inner.width < COMPACT;
+    let widths: &[u16] = if compact { &[3, 6] } else { &[4, 3, 6, 4] };
+    let label_width = usize::from(inner.width).saturating_sub(
+        2 + widths
+            .iter()
+            .map(|width| usize::from(*width) + 1)
+            .sum::<usize>(),
+    );
+    let widths: Vec<Constraint> = [Constraint::Length(1), Constraint::Fill(1)]
+        .into_iter()
+        .chain(widths.iter().map(|&width| Constraint::Length(width)))
+        .collect();
+    let columns = |glyph, label, domain, disabled, pid, exit| {
+        Row::new(if compact {
+            vec![glyph, label, disabled, pid]
+        } else {
+            vec![glyph, label, domain, disabled, pid, exit]
+        })
+    };
+    let titles = columns(
+        "".into(),
+        "Label".into(),
+        "Dom".into(),
+        "".into(),
         right("PID"),
         right("Exit"),
-    ]);
-    frame.render_widget(Table::new([titles], widths).dark_gray(), header);
+    );
+    frame.render_widget(Table::new([titles], widths.clone()).dark_gray(), header);
 
     // Only build the rows that are on screen.
     let rows = app
@@ -66,14 +81,14 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
             } else {
                 Style::new()
             };
-            Row::new([
-                Cell::from(state_glyph(service.state())),
-                Cell::from(label(service, &row.matched, label_width)),
-                Cell::from(service.id.domain.short()),
-                Cell::from(if service.disabled { "off" } else { "" }.yellow()),
+            columns(
+                state_glyph(service.state()).into(),
+                label(service, &row.matched, label_width).into(),
+                service.id.domain.short().into(),
+                if service.disabled { "off" } else { "" }.yellow().into(),
                 right(service.pid().map_or("-".into(), |pid| pid.to_string())),
                 right(service.last_exit().map_or("-".into(), LastExit::to_string)),
-            ])
+            )
             .style(style)
         });
     frame.render_widget(Table::new(rows, widths), body);
@@ -89,6 +104,11 @@ fn title(app: &App) -> String {
         let names: Vec<_> = app.filters.iter().map(|filter| filter.name()).collect();
         title += &format!("─ {} ", names.join(","));
     }
+    let default = |source: &Source| !source.hidden_by_default();
+    let usual = app.sources.iter().filter(|source| default(source)).count();
+    if usual < Source::ALL.iter().filter(|source| default(source)).count() {
+        title += "─ some sources ";
+    }
     if app.searching {
         title += &format!("─ /{}▏", app.query);
     } else if !app.query.is_empty() {
@@ -102,8 +122,8 @@ fn empty_message(app: &App) -> &'static str {
         "Loading services…"
     } else if !app.query.is_empty() || !app.filters.is_empty() {
         "Nothing matches. Press Esc to clear."
-    } else if !app.show_hidden {
-        "No services of your own. Press a to show Apple's."
+    } else if app.sources.len() < Source::ALL.len() {
+        "No services here. Press a to show Apple's, or f to filter."
     } else {
         "No services found."
     }

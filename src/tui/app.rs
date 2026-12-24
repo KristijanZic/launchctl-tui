@@ -2,11 +2,13 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use nucleo_matcher::{
     Config, Matcher, Utf32Str,
     pattern::{AtomKind, CaseMatching, Normalization, Pattern},
 };
+
+use ratatui::layout::{Position, Rect};
 
 use crate::{
     cli::{Cli, Filter},
@@ -15,7 +17,7 @@ use crate::{
         backend::JobError,
         draft::{Draft, Review},
         logs::{self, LogEvent, LogRequest, LogTarget},
-        model::{Runtime, Service, ServiceId, Snapshot},
+        model::{Runtime, Service, ServiceId, Snapshot, Source},
         parse::Inspection,
     },
 };
@@ -23,12 +25,13 @@ use crate::{
 use super::{
     keymap::{self, Command},
     logs::LogView,
-    modal::{Dialog, Menu, Modal, Outcome, Toast},
+    modal::{Dialog, Filters, Help, Menu, Modal, Outcome, Palette, Toast},
 };
 
 #[derive(Debug)]
 pub enum Msg {
     Key(KeyEvent),
+    Mouse(MouseEvent),
     Resize,
     Snapshot(Snapshot),
     Inspected(ServiceId, Box<Result<Inspection, String>>),
@@ -58,6 +61,8 @@ pub enum Effect {
     Edit(EditRequest),
     /// Hand the terminal to `$PAGER`.
     Page(Paged),
+    /// Put text on the clipboard.
+    Copy(String),
 }
 
 #[derive(Debug)]
@@ -96,6 +101,25 @@ pub struct Row {
     pub matched: Vec<u32>,
 }
 
+/// Where things are on screen, as of the last draw. Used to make sense of
+/// mouse events.
+#[derive(Debug, Default)]
+pub struct Areas {
+    pub list: Rect,
+    /// The list's rows, without its border and header.
+    pub rows: Rect,
+    pub details: Rect,
+    pub details_tabs: Vec<Rect>,
+    /// Values that can be copied by clicking them.
+    pub fields: Vec<(Rect, String)>,
+    pub logs: Rect,
+    pub log_tabs: Vec<Rect>,
+    pub log_text: Rect,
+    pub modal: Rect,
+    /// Things to pick in the modal, by index.
+    pub entries: Vec<(Rect, usize)>,
+}
+
 pub struct App {
     pub services: Vec<Service>,
     pub warnings: Vec<String>,
@@ -108,8 +132,11 @@ pub struct App {
     pub focus: Pane,
     pub query: String,
     pub searching: bool,
-    pub show_hidden: bool,
+    /// Sources to list.
+    pub sources: Vec<Source>,
+    /// States to list. Empty means all of them.
     pub filters: Vec<Filter>,
+    pub areas: Areas,
     pub details: Option<(ServiceId, Result<Inspection, String>)>,
     /// Show the plist's text instead of the summary.
     pub show_plist: bool,
@@ -143,7 +170,11 @@ impl App {
             focus: Pane::List,
             query: String::new(),
             searching: false,
-            show_hidden: cli.all,
+            sources: Source::ALL
+                .into_iter()
+                .filter(|source| cli.all || !source.hidden_by_default())
+                .collect(),
+            areas: Areas::default(),
             filters: cli.filter.clone(),
             details: None,
             show_plist: false,
@@ -182,7 +213,14 @@ impl App {
     }
 
     pub fn update(&mut self, msg: Msg) -> Vec<Effect> {
+        let before = self.selected_id();
         let mut effects = self.apply(msg);
+        if self.selected_id() != before {
+            self.details_scroll = 0;
+            self.logs.choice = 0;
+            effects.push(self.inspect());
+            effects.extend(self.show_plist.then(|| self.read_plist()));
+        }
         // The log to follow depends on the selection, the plist and launchd's
         // answer, so check it after every change instead of at each cause.
         effects.extend(self.follow_log());
@@ -200,6 +238,7 @@ impl App {
                     self.key(key)
                 }
             }
+            Msg::Mouse(event) => self.mouse(event).into_iter().collect(),
             Msg::Resize => {
                 self.dirty = true;
                 Vec::new()
@@ -278,20 +317,12 @@ impl App {
     }
 
     fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        let before = self.selected_id();
-        let mut effects = Vec::new();
-        if !(self.searching && self.edit_query(key))
-            && let Some(command) = keymap::lookup(key)
-        {
-            effects.extend(self.command(command));
+        if self.searching && self.edit_query(key) {
+            return Vec::new();
         }
-        if self.selected_id() != before {
-            self.details_scroll = 0;
-            self.logs.choice = 0;
-            effects.push(self.inspect());
-            effects.extend(self.show_plist.then(|| self.read_plist()));
-        }
-        effects
+        let command = keymap::lookup(key);
+        let effect = command.and_then(|command| self.command(command));
+        effect.into_iter().collect()
     }
 
     /// Handle a key typed into the search box. Returns whether it was used.
@@ -345,7 +376,13 @@ impl App {
                 self.focus = Pane::List;
             }
             Command::ToggleHidden => {
-                self.show_hidden = !self.show_hidden;
+                let hidden = Source::ALL.into_iter().filter(|s| s.hidden_by_default());
+                if hidden.clone().all(|source| self.sources.contains(&source)) {
+                    self.sources.retain(|source| !source.hidden_by_default());
+                } else {
+                    self.sources.retain(|source| !source.hidden_by_default());
+                    self.sources.extend(hidden);
+                }
                 self.rebuild(self.selected_id());
             }
             Command::Back => self.back(),
@@ -355,6 +392,13 @@ impl App {
                 let id = self.selected_id()?;
                 self.modal = Some(Modal::Menu(Menu { id, cursor: 0 }));
             }
+            Command::Palette => {
+                self.modal = Some(Modal::Palette(Palette::new(&mut self.matcher)));
+            }
+            Command::Filters => self.modal = Some(Modal::Filters(Filters::default())),
+            Command::Help => self.modal = Some(Modal::Help(Help::default())),
+            Command::CopyPlistPath => return self.copy_plist_path(),
+            Command::CopyLogPath => return self.copy_log_path(),
             Command::Act(action) => return self.act(action),
             Command::Edit => return self.edit(),
         }
@@ -385,7 +429,11 @@ impl App {
     }
 
     fn scroll(&mut self, by: isize) {
-        let (position, last) = match self.focus {
+        self.scroll_pane(self.focus, by);
+    }
+
+    fn scroll_pane(&mut self, pane: Pane, by: isize) {
+        let (position, last) = match pane {
             Pane::List => (&mut self.cursor, self.rows.len().saturating_sub(1)),
             Pane::Details => (
                 &mut self.details_scroll,
@@ -498,55 +546,235 @@ impl App {
 
     fn modal_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let command = keymap::lookup(key);
-        if key.modifiers.contains(KeyModifiers::CONTROL) && command == Some(Command::Quit) {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && command == Some(Command::Quit) {
             self.ask_to_quit();
             return Vec::new();
         }
-        let effect = match self.modal.take() {
-            Some(Modal::Menu(menu)) => self.menu_key(menu, key.code, command),
-            Some(Modal::Dialog(dialog)) => match dialog.choose(key.code) {
+        let Some(mut modal) = self.modal.take() else {
+            return Vec::new();
+        };
+        let step = match (key.code, command) {
+            (KeyCode::Down, _) => 1,
+            (KeyCode::Up, _) => -1,
+            // Letters are text in the palette.
+            (_, _) if matches!(modal, Modal::Palette(_)) => 0,
+            (_, Some(Command::Down)) => 1,
+            (_, Some(Command::Up)) => -1,
+            _ => 0,
+        };
+        if step != 0 {
+            modal.step(step);
+            self.modal = Some(modal);
+            return Vec::new();
+        }
+        let effect = match modal {
+            Modal::Dialog(dialog) => match dialog.choose(key.code) {
                 Ok(outcome) => self.conclude(outcome),
                 Err(dialog) => {
                     self.modal = Some(Modal::Dialog(dialog));
                     None
                 }
             },
-            None => None,
+            _ if key.code == KeyCode::Esc => None,
+            Modal::Palette(mut palette) => match key.code {
+                KeyCode::Enter => palette.chosen().and_then(|command| self.command(command)),
+                KeyCode::Char('p') if ctrl => None,
+                code => {
+                    palette.edit(code, ctrl, &mut self.matcher);
+                    self.modal = Some(Modal::Palette(palette));
+                    None
+                }
+            },
+            // The key that opened a modal closes it, and so does quit.
+            Modal::Menu(_) | Modal::Filters(_) | Modal::Help(_)
+                if command == Some(Command::Quit) =>
+            {
+                None
+            }
+            Modal::Menu(menu) => {
+                let chosen = match (key.code, command) {
+                    (KeyCode::Enter, _) => Some(Menu::COMMANDS[menu.cursor]),
+                    (_, command) => command.filter(|c| Menu::COMMANDS.contains(c)),
+                };
+                match chosen {
+                    Some(command) => self.menu_command(&menu, command),
+                    None => {
+                        self.modal = Some(Modal::Menu(menu));
+                        None
+                    }
+                }
+            }
+            Modal::Filters(filters) => {
+                if command != Some(Command::Filters) {
+                    if matches!(key.code, KeyCode::Enter | KeyCode::Char(' ')) {
+                        self.toggle_filter(filters.cursor);
+                    }
+                    self.modal = Some(Modal::Filters(filters));
+                }
+                None
+            }
+            Modal::Help(help) => {
+                if command != Some(Command::Help) {
+                    self.modal = Some(Modal::Help(help));
+                }
+                None
+            }
         };
         effect.into_iter().collect()
     }
 
-    fn menu_key(
-        &mut self,
-        mut menu: Menu,
-        key: KeyCode,
-        command: Option<Command>,
-    ) -> Option<Effect> {
+    fn menu_command(&mut self, menu: &Menu, command: Command) -> Option<Effect> {
         // The list may have changed underneath; act only on what was shown.
         if self.selected_id().as_ref() != Some(&menu.id) {
             return None;
         }
-        let last = Menu::COMMANDS.len() - 1;
-        let chosen = match (key, command) {
-            (KeyCode::Enter, _) => Menu::COMMANDS[menu.cursor],
-            (KeyCode::Esc | KeyCode::Char('q'), _) => return None,
-            (_, Some(Command::Down)) => {
-                menu.cursor = (menu.cursor + 1).min(last);
-                self.modal = Some(Modal::Menu(menu));
+        self.command(command)
+    }
+
+    /// Toggle an entry of the filter popup: states first, then sources.
+    fn toggle_filter(&mut self, index: usize) {
+        fn toggle<T: PartialEq>(items: &mut Vec<T>, item: T) {
+            match items.iter().position(|other| *other == item) {
+                Some(position) => drop(items.remove(position)),
+                None => items.push(item),
+            }
+        }
+        match Filter::ALL.get(index) {
+            Some(&filter) => toggle(&mut self.filters, filter),
+            None => toggle(&mut self.sources, Source::ALL[index - Filter::ALL.len()]),
+        }
+        self.rebuild(self.selected_id());
+    }
+
+    fn mouse(&mut self, event: MouseEvent) -> Option<Effect> {
+        let at = Position::new(event.column, event.row);
+        let wheel = match event.kind {
+            MouseEventKind::ScrollDown => 3,
+            MouseEventKind::ScrollUp => -3,
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.dirty = true;
+                self.toast = None;
+                return match self.modal.take() {
+                    Some(modal) => self.click_modal(modal, at),
+                    None => self.click(at),
+                };
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                self.dirty |= self.logs.drag(self.areas.log_text, at);
                 return None;
             }
-            (_, Some(Command::Up)) => {
-                menu.cursor = menu.cursor.saturating_sub(1);
-                self.modal = Some(Modal::Menu(menu));
-                return None;
+            MouseEventKind::Up(MouseButton::Left) => {
+                let text = self.logs.release()?;
+                self.dirty = true;
+                return Some(self.copy(text));
             }
-            (_, Some(command)) if Menu::COMMANDS.contains(&command) => command,
-            _ => {
-                self.modal = Some(Modal::Menu(menu));
-                return None;
-            }
+            _ => return None,
         };
-        self.command(chosen)
+        self.dirty = true;
+        if let Some(modal) = &mut self.modal {
+            modal.step(wheel);
+        } else if let Some(pane) = self.pane_at(at) {
+            self.scroll_pane(pane, wheel);
+        }
+        None
+    }
+
+    fn pane_at(&self, at: Position) -> Option<Pane> {
+        [
+            (self.areas.list, Pane::List),
+            (self.areas.details, Pane::Details),
+            (self.areas.logs, Pane::Logs),
+        ]
+        .into_iter()
+        .find_map(|(area, pane)| area.contains(at).then_some(pane))
+    }
+
+    fn click(&mut self, at: Position) -> Option<Effect> {
+        self.focus = self.pane_at(at)?;
+        let hit = |areas: &[Rect]| areas.iter().position(|area| area.contains(at));
+        if self.areas.rows.contains(at) {
+            let index = self.offset + usize::from(at.y - self.areas.rows.y);
+            if index < self.rows.len() {
+                self.cursor = index;
+            }
+        } else if let Some(tab) = hit(&self.areas.details_tabs) {
+            if self.show_plist != (tab == 1) {
+                return self.command(Command::TogglePlist);
+            }
+        } else if let Some(tab) = hit(&self.areas.log_tabs) {
+            self.logs.choice = tab;
+        } else if self.areas.log_text.contains(at) {
+            self.logs.press(self.areas.log_text, at);
+        } else if let Some((_, value)) =
+            self.areas.fields.iter().find(|(area, _)| area.contains(at))
+        {
+            let value = value.clone();
+            return Some(self.copy(value));
+        }
+        None
+    }
+
+    fn click_modal(&mut self, modal: Modal, at: Position) -> Option<Effect> {
+        let entry = self
+            .areas
+            .entries
+            .iter()
+            .find_map(|(area, index)| area.contains(at).then_some(*index));
+        let Some(index) = entry else {
+            // Clicking away closes anything but a question.
+            if matches!(modal, Modal::Dialog(_)) || self.areas.modal.contains(at) {
+                self.modal = Some(modal);
+            }
+            return None;
+        };
+        match modal {
+            Modal::Menu(menu) => self.menu_command(&menu, Menu::COMMANDS[index]),
+            Modal::Dialog(dialog) => self.conclude(dialog.take(index)),
+            Modal::Palette(palette) => self.command(palette.command(index)?),
+            Modal::Filters(_) => {
+                self.toggle_filter(index);
+                self.modal = Some(Modal::Filters(Filters { cursor: index }));
+                None
+            }
+            Modal::Help(_) => None,
+        }
+    }
+
+    fn copy(&mut self, text: String) -> Effect {
+        let shown: String = text.chars().take(60).collect();
+        self.toast = Some(Toast::success(match text.lines().count() {
+            0 | 1 if shown.len() == text.len() => format!("Copied {shown}"),
+            0 | 1 => format!("Copied {shown}…"),
+            lines => format!("Copied {lines} lines"),
+        }));
+        Effect::Copy(text)
+    }
+
+    fn copy_plist_path(&mut self) -> Option<Effect> {
+        match &self.selected()?.plist {
+            Some(plist) => {
+                let path = plist.path.display().to_string();
+                Some(self.copy(path))
+            }
+            None => {
+                self.toast = Some(Toast::error("This job has no plist"));
+                None
+            }
+        }
+    }
+
+    fn copy_log_path(&mut self) -> Option<Effect> {
+        match self.logs.target()? {
+            LogTarget::File(path) => {
+                let path = path.display().to_string();
+                Some(self.copy(path))
+            }
+            LogTarget::Unified(_) => {
+                self.toast = Some(Toast::error("The unified log isn't a file"));
+                None
+            }
+        }
     }
 
     fn conclude(&mut self, outcome: Outcome) -> Option<Effect> {
@@ -639,7 +867,7 @@ impl App {
     }
 
     fn shown(&self, service: &Service) -> bool {
-        (self.show_hidden || !service.source.hidden_by_default())
+        self.sources.contains(&service.source)
             && (self.filters.is_empty() || self.filters.iter().any(|f| f.matches(service)))
     }
 }

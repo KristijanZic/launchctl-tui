@@ -1,1 +1,76 @@
 # launchctl-tui
+
+A keyboard-driven terminal UI for macOS launchd services: see what is running,
+read plists and logs, and start, stop, load or edit services without
+remembering `launchctl` syntax. Inspired by
+[systemctl-tui](https://github.com/rgwood/systemctl-tui).
+
+## Install
+
+With Nix:
+
+```sh
+nix run .
+```
+
+With Cargo:
+
+```sh
+cargo install --path .
+```
+
+To look around without touching launchd, `cargo run --example demo` runs the
+same interface on made-up services.
+
+## Use
+
+```sh
+launchctl-tui                          # your agents and third-party daemons
+launchctl-tui --all                    # Apple's services as well
+launchctl-tui --user                   # only your own domains
+launchctl-tui --system                 # only the system domain
+launchctl-tui --filter failed,disabled # only services in these states
+```
+
+Run it as yourself, not with `sudo`: root can't see your own agents.
+
+`?` lists every key, and `Ctrl+P` finds any command by name. The ones to know:
+
+| Key | |
+|---|---|
+| `Enter` | choose an action for the selected service |
+| `/`, `f`, `a` | search, filter, show Apple's services |
+| `s` `x` `r` | start, stop, restart |
+| `b` `B` | load, unload |
+| `E` `D` | enable, disable |
+| `e` | edit the plist in `$VISUAL` or `$EDITOR` |
+| `p`, `t`, `o` | show the plist, switch logs, open the log in `$PAGER` |
+| `y`, `Y` | copy the path of the plist, of the log |
+
+The mouse works too: click to select, click a value in the details to copy it,
+and drag over the log to copy text. To use your terminal's own selection, hold
+the key it uses to bypass mouse reporting (Option in iTerm2, Fn in Terminal,
+Shift in most others).
+
+## What it does to your system
+
+- Anything that interrupts a service or changes the system domain asks first,
+  and shows the exact command.
+- Changes to the system domain go through `sudo`, which asks for your password
+  itself. launchctl-tui never sees it.
+- Apple's services, which System Integrity Protection guards, can be viewed
+  but not changed.
+- You edit a copy of a plist. It replaces the original only once `plutil`
+  accepts it and you confirm.
+
+## Develop
+
+`nix develop` (or direnv) provides the toolchain.
+
+```sh
+cargo test
+cargo test -- --ignored   # compare with the real launchd, read-only
+nix flake check
+```
+
+Tests use captured `launchctl` output and never change a real service.

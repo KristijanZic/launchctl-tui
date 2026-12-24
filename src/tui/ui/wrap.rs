@@ -1,41 +1,48 @@
+use std::ops::Range;
+
 use ratatui::{
     style::Style,
     text::{Line, Span},
 };
 use unicode_width::UnicodeWidthChar;
 
-/// Break styled characters into lines of at most `width` cells, stopping after
-/// `max_lines`. Always returns at least one line.
-pub fn wrap(
-    chars: impl IntoIterator<Item = (char, Style)>,
-    width: usize,
-    max_lines: usize,
-) -> Vec<Line<'static>> {
-    let mut lines = Vec::new();
-    let mut spans: Vec<Span> = Vec::new();
-    let mut run = String::new();
-    let mut run_style = Style::new();
+/// Where to break characters into rows of at most `width` cells, up to
+/// `max_rows`. Always returns at least one row.
+pub fn breaks(chars: &[(char, Style)], width: usize, max_rows: usize) -> Vec<Range<usize>> {
+    let mut rows = Vec::new();
+    let mut start = 0;
     let mut used = 0;
-    for (c, style) in chars {
+    for (index, (c, _)) in chars.iter().enumerate() {
         let cells = c.width().unwrap_or(0);
         if used + cells > width && used > 0 {
-            spans.push(Span::styled(std::mem::take(&mut run), run_style));
-            lines.push(Line::from(std::mem::take(&mut spans)));
-            used = 0;
-            if lines.len() >= max_lines {
-                return lines;
+            rows.push(start..index);
+            if rows.len() >= max_rows {
+                return rows;
             }
+            start = index;
+            used = 0;
         }
-        if style != run_style && !run.is_empty() {
-            spans.push(Span::styled(std::mem::take(&mut run), run_style));
-        }
-        run_style = style;
-        run.push(c);
         used += cells;
     }
-    spans.push(Span::styled(run, run_style));
-    lines.push(Line::from(spans));
-    lines
+    rows.push(start..chars.len());
+    rows
+}
+
+/// Join characters into as few spans as their styles allow.
+pub fn line(chars: &[(char, Style)]) -> Line<'static> {
+    chars
+        .chunk_by(|(_, a), (_, b)| a == b)
+        .map(|run| Span::styled(run.iter().map(|(c, _)| c).collect::<String>(), run[0].1))
+        .collect()
+}
+
+/// Break styled characters into lines.
+pub fn wrap(chars: impl IntoIterator<Item = (char, Style)>, width: usize) -> Vec<Line<'static>> {
+    let chars: Vec<_> = chars.into_iter().collect();
+    breaks(&chars, width, usize::MAX)
+        .into_iter()
+        .map(|row| line(&chars[row]))
+        .collect()
 }
 
 #[cfg(test)]
@@ -43,9 +50,10 @@ mod tests {
     use super::*;
 
     fn text(input: &str, width: usize, max: usize) -> Vec<String> {
-        wrap(input.chars().map(|c| (c, Style::new())), width, max)
-            .iter()
-            .map(Line::to_string)
+        let chars: Vec<_> = input.chars().map(|c| (c, Style::new())).collect();
+        breaks(&chars, width, max)
+            .into_iter()
+            .map(|row| line(&chars[row]).to_string())
             .collect()
     }
 

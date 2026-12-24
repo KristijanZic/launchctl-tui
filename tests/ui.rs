@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use clap::Parser;
 use common::{Fake, launchd, plists};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use launchctl_tui::{
     cli::Cli,
     launchd::{
@@ -17,10 +17,12 @@ use launchctl_tui::{
     },
     tui::{
         app::{App, EditRequest, Effect, Msg, Paged, Pane},
+        keymap::{BINDINGS, Command},
+        modal::Modal,
         ui,
     },
 };
-use ratatui::{Terminal, backend::TestBackend};
+use ratatui::{Terminal, backend::TestBackend, layout::Rect};
 
 /// The fixture services, with paths that don't depend on this checkout.
 async fn portable_snapshot() -> Snapshot {
@@ -530,4 +532,349 @@ async fn a_delayed_restart_is_not_just_a_failure() {
     app.update(Msg::Inspected(id, Box::new(Ok(details))));
     let screen = draw(&mut app, 120, 24).backend().to_string();
     assert!(screen.contains("failed, spawn scheduled"), "{screen}");
+}
+
+fn control(app: &mut App, c: char) -> Vec<Effect> {
+    app.update(Msg::Key(KeyEvent::new(
+        KeyCode::Char(c),
+        KeyModifiers::CONTROL,
+    )))
+}
+
+fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) -> Vec<Effect> {
+    app.update(Msg::Mouse(MouseEvent {
+        kind,
+        column,
+        row,
+        modifiers: KeyModifiers::NONE,
+    }))
+}
+
+fn click(app: &mut App, area: Rect) -> Vec<Effect> {
+    mouse(app, MouseEventKind::Down(MouseButton::Left), area.x, area.y)
+}
+
+fn copied(effects: &[Effect]) -> Option<&str> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Copy(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+#[tokio::test]
+async fn layouts_at_the_supported_sizes() {
+    let mut app = app_on("com.example.hotkeys").await;
+    insta::assert_snapshot!("size_40x15_list", draw(&mut app, 40, 15).backend());
+    press(&mut app, KeyCode::Tab);
+    insta::assert_snapshot!("size_40x15_details", draw(&mut app, 40, 15).backend());
+    press(&mut app, KeyCode::BackTab);
+    insta::assert_snapshot!("size_80x24", draw(&mut app, 80, 24).backend());
+    insta::assert_snapshot!("size_160x50", draw(&mut app, 160, 50).backend());
+}
+
+#[tokio::test]
+async fn help_lists_every_binding() {
+    let mut app = app(&[]).await;
+    press(&mut app, KeyCode::Char('?'));
+    let screen = draw(&mut app, 100, 70).backend().to_string();
+    for binding in BINDINGS {
+        assert!(screen.contains(binding.help), "{} is missing", binding.help);
+    }
+    // On a small screen, scrolling reaches the end and no further.
+    draw(&mut app, 80, 24);
+    for _ in 0..200 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    let screen = draw(&mut app, 80, 24).backend().to_string();
+    assert!(screen.contains("under the pointer"), "{screen}");
+    press(&mut app, KeyCode::Char('?'));
+    assert!(app.modal.is_none());
+}
+
+#[tokio::test]
+async fn the_palette_offers_and_finds_every_command() {
+    let mut app = app(&[]).await;
+    for binding in BINDINGS {
+        control(&mut app, 'p');
+        let Some(Modal::Palette(palette)) = &app.modal else {
+            panic!("no palette");
+        };
+        assert_eq!(palette.entries().count(), BINDINGS.len());
+        type_text(&mut app, binding.help);
+        let Some(Modal::Palette(palette)) = &app.modal else {
+            panic!("no palette");
+        };
+        assert_eq!(palette.chosen(), Some(binding.command), "{}", binding.help);
+        press(&mut app, KeyCode::Esc);
+    }
+}
+
+#[tokio::test]
+async fn the_palette_runs_what_was_chosen() {
+    let mut app = app_on("com.example.hotkeys").await;
+    control(&mut app, 'p');
+    // Letters that are bound elsewhere are only text here.
+    type_text(&mut app, "reload");
+    insta::assert_snapshot!(draw(&mut app, 80, 24).backend());
+    press(&mut app, KeyCode::Enter);
+    assert!(matches!(&app.modal, Some(Modal::Dialog(dialog)) if dialog.title.contains("Reload")));
+    press(&mut app, KeyCode::Esc);
+
+    control(&mut app, 'p');
+    type_text(&mut app, "zzzz");
+    draw(&mut app, 80, 24);
+    assert!(press(&mut app, KeyCode::Enter).is_empty());
+}
+
+#[tokio::test]
+async fn the_filter_popup_narrows_the_list() {
+    let mut app = app(&[]).await;
+    let all = app.rows.len();
+    press(&mut app, KeyCode::Char('f'));
+    insta::assert_snapshot!(draw(&mut app, 80, 24).backend());
+    press(&mut app, KeyCode::Char(' '));
+    assert!(app.rows.len() < all);
+    let running = |app: &App| {
+        app.rows
+            .iter()
+            .all(|row| app.services[row.service].pid().is_some())
+    };
+    assert!(running(&app));
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(app.rows.len(), all);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.modal.is_none());
+}
+
+#[tokio::test]
+async fn sources_can_be_toggled_together_and_one_by_one() {
+    let mut app = app(&[]).await;
+    let apple = |app: &App| {
+        app.rows
+            .iter()
+            .filter(|row| app.services[row.service].id.label.starts_with("com.apple."))
+            .count()
+    };
+    let own = app.rows.len();
+    // Apple is the last entry; turn it on alone, then everything.
+    press(&mut app, KeyCode::Char('f'));
+    for _ in 0..20 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(apple(&app), 2);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('a'));
+    let all = app.rows.len();
+    assert!(all > own + 2);
+    // Turning Apple off again must take one step.
+    press(&mut app, KeyCode::Char('f'));
+    for _ in 0..20 {
+        press(&mut app, KeyCode::Char('j'));
+    }
+    press(&mut app, KeyCode::Char(' '));
+    assert_eq!(apple(&app), 0);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.rows.len(), all);
+    press(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.rows.len(), own);
+}
+
+#[tokio::test]
+async fn paths_can_be_copied() {
+    let mut app = app_on("com.example.hotkeys").await;
+    let effects = press(&mut app, KeyCode::Char('y'));
+    assert_eq!(
+        copied(&effects),
+        Some("/fixtures/user-agents/com.example.hotkeys.plist")
+    );
+    let effects = press(&mut app, KeyCode::Char('Y'));
+    assert_eq!(copied(&effects), Some("/tmp/hotkeys.log"));
+    generation(&mut app);
+    assert_eq!(copied(&press(&mut app, KeyCode::Char('Y'))), None);
+    assert_eq!(toast(&app), "The unified log isn't a file");
+}
+
+#[tokio::test]
+async fn clicking_selects_rows_tabs_and_panes() {
+    let mut app = app(&["--all"]).await;
+    draw(&mut app, 120, 24);
+    let rows = app.areas.rows;
+    let effects = click(
+        &mut app,
+        Rect {
+            y: rows.y + 3,
+            ..rows
+        },
+    );
+    assert_eq!(app.cursor, 3);
+    assert!(effects.iter().any(|e| matches!(e, Effect::Inspect(_))));
+    // Below the last row there is nothing to select.
+    let empty = Rect {
+        y: rows.bottom() - 1,
+        ..rows
+    };
+    click(&mut app, empty);
+    assert_eq!(app.cursor, 3);
+
+    let plist = app.areas.details_tabs[1];
+    click(&mut app, plist);
+    assert!(app.show_plist);
+    assert_eq!(app.focus, Pane::Details);
+    // Clicking the open tab leaves it open.
+    click(&mut app, plist);
+    assert!(app.show_plist);
+
+    // The wheel scrolls what's under it, not what's focused.
+    mouse(&mut app, MouseEventKind::ScrollDown, rows.x, rows.y);
+    assert_eq!(app.cursor, 6);
+    assert_eq!(app.focus, Pane::Details);
+}
+
+#[tokio::test]
+async fn tabs_are_where_they_are_drawn() {
+    let mut app = app_on("com.example.hotkeys").await;
+    let terminal = draw(&mut app, 120, 24);
+    let buffer = terminal.backend().buffer();
+    let text = |area: &Rect| -> String {
+        (area.left()..area.right())
+            .map(|x| buffer[(x, area.y)].symbol())
+            .collect()
+    };
+    let details: Vec<_> = app.areas.details_tabs.iter().map(text).collect();
+    assert_eq!(details, [" Details ", " Plist "]);
+    assert!(!app.areas.log_tabs.is_empty());
+    for (area, (name, _)) in app.areas.log_tabs.iter().zip(&app.logs.sources) {
+        assert_eq!(text(area), format!(" {name} "));
+    }
+}
+
+#[tokio::test]
+async fn clicking_a_wrapped_value_copies_all_of_it() {
+    let mut app = app_on("com.example.hotkeys").await;
+    draw(&mut app, 100, 30);
+    let path = "/fixtures/user-agents/com.example.hotkeys.plist";
+    let pieces: Vec<Rect> = app
+        .areas
+        .fields
+        .iter()
+        .filter(|(_, value)| value == path)
+        .map(|(area, _)| *area)
+        .collect();
+    assert!(pieces.len() > 1, "the path should wrap here");
+    for piece in pieces {
+        assert_eq!(copied(&click(&mut app, piece)), Some(path));
+    }
+}
+
+#[tokio::test]
+async fn dragging_copies_log_text() {
+    let mut app = app_on_hotkeys().await;
+    let generation = generation(&mut app);
+    app.update(Msg::Log(generation, numbered(0..100)));
+    draw(&mut app, 120, 24);
+    let area = app.areas.log_text;
+    let first = app.logs.rows[0].line;
+    let left = MouseButton::Left;
+
+    // A plain click copies nothing and the log keeps following.
+    click(&mut app, area);
+    let up = mouse(&mut app, MouseEventKind::Up(left), area.x, area.y);
+    assert_eq!(copied(&up), None);
+    assert!(app.logs.follow);
+
+    // New lines arriving mid-drag must not change what is selected.
+    mouse(&mut app, MouseEventKind::Down(left), area.x + 5, area.y);
+    app.update(Msg::Log(generation, numbered(100..150)));
+    draw(&mut app, 120, 24);
+    mouse(&mut app, MouseEventKind::Drag(left), area.x + 3, area.y + 2);
+    draw(&mut app, 120, 24);
+    let up = mouse(&mut app, MouseEventKind::Up(left), area.x + 3, area.y + 2);
+    let expected = format!("{first}\nline {}\nline", first + 1);
+    assert_eq!(copied(&up), Some(expected.as_str()));
+    assert!(app.logs.follow);
+
+    // Dragging backwards, and out of the pane, works too.
+    mouse(
+        &mut app,
+        MouseEventKind::Down(left),
+        area.right() - 1,
+        area.y + 1,
+    );
+    mouse(&mut app, MouseEventKind::Drag(left), 0, 0);
+    draw(&mut app, 120, 24);
+    let up = mouse(&mut app, MouseEventKind::Up(left), 0, 0);
+    assert_eq!(copied(&up).unwrap().lines().count(), 2);
+}
+
+#[tokio::test]
+async fn trimming_the_log_during_a_drag_is_safe() {
+    let mut app = app_on_hotkeys().await;
+    let generation = generation(&mut app);
+    app.update(Msg::Log(generation, numbered(0..MAX_LINES)));
+    draw(&mut app, 120, 24);
+    let area = app.areas.log_text;
+    click(&mut app, area);
+    app.update(Msg::Log(generation, numbered(0..MAX_LINES)));
+    mouse(
+        &mut app,
+        MouseEventKind::Drag(MouseButton::Left),
+        area.x + 4,
+        area.y + 1,
+    );
+    draw(&mut app, 120, 24);
+    mouse(
+        &mut app,
+        MouseEventKind::Up(MouseButton::Left),
+        area.x + 4,
+        area.y + 1,
+    );
+}
+
+#[tokio::test]
+async fn dialogs_can_be_clicked_but_not_clicked_away() {
+    let mut app = app_on("com.example.hotkeys").await;
+    press(&mut app, KeyCode::Char('x'));
+    draw(&mut app, 100, 24);
+    click(&mut app, Rect::new(0, 0, 1, 1));
+    assert!(app.modal.is_some());
+    let (yes, _) = app.areas.entries[0];
+    let effects = click(&mut app, yes);
+    assert_eq!(
+        commands(&effects),
+        ["launchctl kill SIGTERM gui/501/com.example.hotkeys"]
+    );
+
+    // A menu does close.
+    let mut app = app_on("com.example.hotkeys").await;
+    press(&mut app, KeyCode::Enter);
+    draw(&mut app, 100, 24);
+    click(&mut app, Rect::new(0, 0, 1, 1));
+    assert!(app.modal.is_none());
+}
+
+#[tokio::test]
+async fn every_popup_draws_at_any_size() {
+    for command in [
+        Command::Menu,
+        Command::Palette,
+        Command::Filters,
+        Command::Help,
+    ] {
+        let binding = BINDINGS.iter().find(|b| b.command == command).unwrap();
+        let mut app = app_on("com.example.hotkeys").await;
+        control(&mut app, 'p');
+        type_text(&mut app, binding.help);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.modal.is_some(), "{command:?}");
+        for (width, height) in [(1, 1), (3, 2), (12, 5), (40, 15), (300, 90)] {
+            draw(&mut app, width, height);
+            press(&mut app, KeyCode::Down);
+            mouse(&mut app, MouseEventKind::ScrollDown, 0, 0);
+        }
+        // The cursor stays in view when the entries don't fit.
+        let screen = draw(&mut app, 60, 8).backend().to_string();
+        assert!(screen.contains('╭'), "{screen}");
+    }
 }

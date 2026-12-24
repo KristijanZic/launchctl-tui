@@ -5,7 +5,7 @@ use clap::Parser;
 use launchctl_tui::{
     cli::Cli,
     launchd::{backend::Launchd, discovery::standard_roots, launchctl::Launchctl},
-    tui,
+    tui::{self, Tools},
 };
 
 #[tokio::main]
@@ -19,5 +19,5 @@ async fn main() -> Result<()> {
     ensure!(stdout().is_terminal(), "launchctl-tui needs a terminal");
     let home = std::env::home_dir().context("can't find your home directory")?;
     let launchd = Launchd::new(Launchctl, cli.domains(uid.as_raw()), standard_roots(&home));
-    tui::run(launchd, "/usr/bin/log".as_ref(), &cli).await
+    tui::run(launchd, Tools::default(), &cli).await
 }

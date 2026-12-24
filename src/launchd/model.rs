@@ -68,6 +68,15 @@ pub enum Source {
 }
 
 impl Source {
+    pub const ALL: [Self; 6] = [
+        Self::UserAgent,
+        Self::GlobalAgent,
+        Self::GlobalDaemon,
+        Self::Bundled,
+        Self::Submitted,
+        Self::Apple,
+    ];
+
     pub fn describe(self) -> &'static str {
         match self {
             Self::UserAgent => "User agent",

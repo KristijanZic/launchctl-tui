@@ -25,18 +25,14 @@ pub fn lines(
     };
     let mut lines = Vec::new();
     if let Err(error) = &plist.info {
-        lines.extend(wrap(
-            error.chars().map(|c| (c, Style::new().red())),
-            width,
-            usize::MAX,
-        ));
+        lines.extend(wrap(error.chars().map(|c| (c, Style::new().red())), width));
     } else if plist.info.as_ref().is_ok_and(|info| info.binary) {
         lines.push(Line::from("Binary plist, shown as XML").dark_gray());
     }
     for line in text.lines() {
         // Tabs have no fixed width in a terminal cell grid.
         let line = line.replace('\t', "    ");
-        lines.extend(wrap(highlight(&line), width, usize::MAX));
+        lines.extend(wrap(highlight(&line), width));
     }
     lines
 }

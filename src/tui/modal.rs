@@ -3,20 +3,30 @@
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-
-use crate::launchd::{
-    actions::{Action, Job, Plan, Step, check_edit},
-    backend::JobError,
-    draft::Draft,
-    model::{Service, ServiceId},
+use nucleo_matcher::{
+    Matcher, Utf32Str,
+    pattern::{AtomKind, CaseMatching, Normalization, Pattern},
 };
 
-use super::keymap::Command;
+use crate::{
+    cli::Filter,
+    launchd::{
+        actions::{Action, Job, Plan, Step, check_edit},
+        backend::JobError,
+        draft::Draft,
+        model::{Service, ServiceId, Source},
+    },
+};
+
+use super::keymap::{BINDINGS, Binding, Command};
 
 #[derive(Debug)]
 pub enum Modal {
     Menu(Menu),
     Dialog(Dialog),
+    Palette(Palette),
+    Filters(Filters),
+    Help(Help),
 }
 
 impl Modal {
@@ -25,7 +35,24 @@ impl Modal {
         match self {
             Self::Menu(_) => vec![("j/k", "move"), ("Enter", "run"), ("Esc", "close")],
             Self::Dialog(_) => vec![("Enter", "first choice")],
+            Self::Palette(_) => vec![("↑/↓", "move"), ("Enter", "run"), ("Esc", "close")],
+            Self::Filters(_) => vec![("j/k", "move"), ("Space", "toggle"), ("Esc", "close")],
+            Self::Help(_) => vec![("j/k", "scroll"), ("Esc", "close")],
         }
+    }
+
+    /// Move the cursor, or scroll.
+    pub fn step(&mut self, by: isize) {
+        let (cursor, count) = match self {
+            Self::Menu(menu) => (&mut menu.cursor, Menu::COMMANDS.len()),
+            Self::Palette(palette) => (&mut palette.cursor, palette.found.len()),
+            Self::Filters(filters) => (&mut filters.cursor, Filters::COUNT),
+            Self::Help(help) => (&mut help.scroll, help.max_scroll + 1),
+            Self::Dialog(_) => return,
+        };
+        *cursor = cursor
+            .saturating_add_signed(by)
+            .min(count.saturating_sub(1));
     }
 }
 
@@ -54,6 +81,87 @@ impl Menu {
             _ => ("Edit plist", check_edit(service).err()),
         }
     }
+}
+
+/// Every command, found by typing part of its description.
+#[derive(Debug)]
+pub struct Palette {
+    pub query: String,
+    pub cursor: usize,
+    /// Indices into `BINDINGS`, best match first.
+    found: Vec<usize>,
+}
+
+impl Palette {
+    pub fn new(matcher: &mut Matcher) -> Self {
+        let mut palette = Self {
+            query: String::new(),
+            cursor: 0,
+            found: Vec::new(),
+        };
+        palette.search(matcher);
+        palette
+    }
+
+    pub fn entries(&self) -> impl Iterator<Item = &'static Binding> {
+        self.found.iter().map(|&index| &BINDINGS[index])
+    }
+
+    pub fn command(&self, index: usize) -> Option<Command> {
+        self.found.get(index).map(|&index| BINDINGS[index].command)
+    }
+
+    pub fn chosen(&self) -> Option<Command> {
+        self.command(self.cursor)
+    }
+
+    pub fn edit(&mut self, key: KeyCode, ctrl: bool, matcher: &mut Matcher) {
+        match key {
+            KeyCode::Char('u') if ctrl => self.query.clear(),
+            KeyCode::Char(c) if !ctrl => self.query.push(c),
+            KeyCode::Backspace => drop(self.query.pop()),
+            _ => return,
+        }
+        self.search(matcher);
+    }
+
+    fn search(&mut self, matcher: &mut Matcher) {
+        let pattern = Pattern::new(
+            &self.query,
+            CaseMatching::Ignore,
+            Normalization::Smart,
+            AtomKind::Fuzzy,
+        );
+        let mut buffer = Vec::new();
+        let mut scored: Vec<(u32, usize)> = BINDINGS
+            .iter()
+            .enumerate()
+            .filter_map(|(index, binding)| {
+                let help = Utf32Str::new(binding.help, &mut buffer);
+                Some((pattern.score(help, matcher)?, index))
+            })
+            .collect();
+        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+        self.found = scored.into_iter().map(|(_, index)| index).collect();
+        self.cursor = 0;
+    }
+}
+
+/// Checkboxes for states, then for sources.
+#[derive(Debug, Default)]
+pub struct Filters {
+    pub cursor: usize,
+}
+
+impl Filters {
+    const COUNT: usize = Filter::ALL.len() + Source::ALL.len();
+}
+
+#[derive(Debug, Default)]
+pub struct Help {
+    pub scroll: usize,
+    /// How far it can scroll, from the last draw.
+    pub max_scroll: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -199,7 +307,7 @@ impl Dialog {
     }
 
     /// The outcome a key stands for, or the dialog back if it means nothing.
-    pub fn choose(mut self, key: KeyCode) -> Result<Outcome, Self> {
+    pub fn choose(self, key: KeyCode) -> Result<Outcome, Self> {
         let index = match key {
             KeyCode::Enter => Some(0),
             KeyCode::Char(c) => self.choices.iter().position(|choice| choice.key == c),
@@ -207,9 +315,13 @@ impl Dialog {
             _ => None,
         };
         match index {
-            Some(index) => Ok(self.choices.swap_remove(index).outcome),
+            Some(index) => Ok(self.take(index)),
             None => Err(self),
         }
+    }
+
+    pub fn take(mut self, index: usize) -> Outcome {
+        self.choices.swap_remove(index).outcome
     }
 }
 

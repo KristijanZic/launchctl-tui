@@ -1,6 +1,6 @@
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Position, Rect, Size},
     style::{Style, Stylize},
     text::{Line, Span},
     widgets::Paragraph,
@@ -15,13 +15,17 @@ use crate::{
     tui::app::{App, Pane},
 };
 
-use super::{pane, plist, state_glyph, tabs};
+use super::{pane, plist, state_glyph, tab_areas, tabs};
 
 /// Width of the name column.
 const NAMES: usize = 11;
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
-    let title = tabs(["Details", "Plist"], usize::from(app.show_plist));
+    let names = ["Details", "Plist"];
+    let title = tabs(names, usize::from(app.show_plist));
+    app.areas.details = area;
+    app.areas.details_tabs = tab_areas(area, 0, names);
+    let mut values = Vec::new();
     let block = pane(title, app.focus == Pane::Details);
     let inner = block.inner(area);
     frame.render_widget(block, area);
@@ -33,6 +37,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         Some(service) => {
             let mut fields = Fields::new(inner.width.into());
             describe(&mut fields, service, app.selected_details());
+            values = fields.values;
             fields.lines
         }
         None => Vec::new(),
@@ -42,6 +47,21 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     app.details_scroll = app
         .details_scroll
         .min(lines.len().saturating_sub(app.details_height));
+    // Clicking a value copies all of it, whichever of its rows is hit.
+    for (line, value) in values {
+        let Some(row) = line
+            .checked_sub(app.details_scroll)
+            .filter(|row| *row < app.details_height)
+        else {
+            continue;
+        };
+        let left = NAMES as u16 + 1;
+        let area = Rect::from((
+            Position::new(inner.x + left, inner.y + row as u16),
+            Size::new(inner.width.saturating_sub(left), 1),
+        ));
+        app.areas.fields.push((area, value));
+    }
     let visible: Vec<Line> = lines
         .into_iter()
         .skip(app.details_scroll)
@@ -162,6 +182,8 @@ fn enabled_text(service: &Service) -> &'static str {
 struct Fields {
     width: usize,
     lines: Vec<Line<'static>>,
+    /// The whole value behind each line that shows part of one.
+    values: Vec<(usize, String)>,
 }
 
 impl Fields {
@@ -169,6 +191,7 @@ impl Fields {
         Self {
             width: width.saturating_sub(NAMES + 1).max(1),
             lines: Vec::new(),
+            values: Vec::new(),
         }
     }
 
@@ -202,6 +225,7 @@ impl Fields {
             let chars: Vec<char> = text.chars().collect();
             for chunk in chars.chunks(self.width) {
                 let chunk: String = chunk.iter().collect();
+                self.values.push((self.lines.len(), value.to_owned()));
                 self.lines
                     .push(Line::from(vec![name(label), Span::styled(chunk, style)]));
                 label = "";

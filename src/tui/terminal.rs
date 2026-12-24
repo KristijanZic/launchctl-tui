@@ -13,6 +13,7 @@ use std::{
 
 use anyhow::Result;
 use crossterm::{
+    event::{DisableMouseCapture, EnableMouseCapture},
     execute,
     terminal::{EnterAlternateScreen, enable_raw_mode},
 };
@@ -30,6 +31,25 @@ use super::app::{EditRequest, Msg, Paged};
 
 /// A pager that ends this quickly probably left something to read.
 const GLANCE: Duration = Duration::from_millis(500);
+
+/// Take over the terminal, making sure a panic gives it back.
+pub fn start() -> Result<DefaultTerminal> {
+    // Also installs a panic hook that restores the screen.
+    let terminal = ratatui::try_init()?;
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(stdout(), DisableMouseCapture);
+        hook(info);
+    }));
+    execute!(stdout(), EnableMouseCapture)?;
+    Ok(terminal)
+}
+
+pub fn give_back() {
+    // Nothing useful can be done if the terminal is gone.
+    let _ = execute!(stdout(), DisableMouseCapture);
+    ratatui::restore();
+}
 
 /// Show a log in `$PAGER`.
 pub async fn page(terminal: &mut DefaultTerminal, paged: Paged) -> Result<Option<Msg>> {
@@ -50,7 +70,7 @@ pub async fn page(terminal: &mut DefaultTerminal, paged: Paged) -> Result<Option
     });
     command.arg(path);
 
-    ratatui::restore();
+    give_back();
     let started = Instant::now();
     let result = run(&mut command).await;
     if result == Ok(true) && started.elapsed() < GLANCE || result == Ok(false) {
@@ -81,7 +101,7 @@ pub async fn edit(terminal: &mut DefaultTerminal, request: EditRequest) -> Resul
     let mut command = configured(&["VISUAL", "EDITOR"]).unwrap_or_else(|| Command::new("vi"));
     command.arg(draft.working_copy());
 
-    ratatui::restore();
+    give_back();
     let result = run(&mut command).await;
     take_back(terminal)?;
     let review = match result {
@@ -104,7 +124,7 @@ pub async fn authorize<R: Runner>(
     launchd: &Launchd<R>,
     mut job: Job,
 ) -> Result<Msg> {
-    ratatui::restore();
+    give_back();
     println!("\n{} needs administrator rights:\n", job.title);
     for step in &job.steps[job.done..] {
         println!("  {step}");
@@ -151,7 +171,7 @@ async fn pause() {
 
 fn take_back(terminal: &mut DefaultTerminal) -> Result<()> {
     enable_raw_mode()?;
-    execute!(stdout(), EnterAlternateScreen)?;
+    execute!(stdout(), EnterAlternateScreen, EnableMouseCapture)?;
     terminal.clear()?;
     Ok(())
 }

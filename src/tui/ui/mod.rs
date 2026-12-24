@@ -15,12 +15,18 @@ use ratatui::{
 
 use crate::launchd::model::State;
 
-use super::{app::App, keymap::BINDINGS};
+use super::{
+    app::{App, Areas, Pane},
+    keymap,
+};
 
 /// Below this width the panes stack instead of sitting side by side.
 const WIDE: u16 = 100;
+/// Below this height stacked panes would be useless, so only one is shown.
+const TALL: u16 = 18;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
+    app.areas = Areas::default();
     let [main, footer] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
     let [services, details, logs] = if main.width >= WIDE {
@@ -30,9 +36,17 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     } else {
         Layout::vertical([Constraint::Fill(1); 3]).areas(main)
     };
-    list::draw(frame, services, app);
-    details::draw(frame, details, app);
-    logs::draw(frame, logs, app);
+    if main.width < WIDE && main.height < TALL {
+        match app.focus {
+            Pane::List => list::draw(frame, main, app),
+            Pane::Details => details::draw(frame, main, app),
+            Pane::Logs => logs::draw(frame, main, app),
+        }
+    } else {
+        list::draw(frame, services, app);
+        details::draw(frame, details, app);
+        logs::draw(frame, logs, app);
+    }
     draw_footer(frame, footer, app);
     modal::draw(frame, main, app);
 }
@@ -56,11 +70,7 @@ fn draw_footer(frame: &mut Frame, area: Rect, app: &App) {
     } else if app.searching {
         vec![("Enter", "keep results"), ("Esc", "clear"), ("^U", "erase")]
     } else {
-        BINDINGS
-            .iter()
-            .filter(|binding| binding.footer.shows_in(app.focus))
-            .map(|binding| (binding.keys_text, binding.help))
-            .collect()
+        keymap::hints(app.focus)
     };
     for (keys, help) in hints {
         // Drop hints that don't fit rather than cutting one in half.
@@ -92,6 +102,20 @@ fn tabs<'a>(names: impl IntoIterator<Item = &'a str>, current: usize) -> Vec<Spa
         });
     }
     spans
+}
+
+/// Where [`tabs`] puts each name, when `before` cells of title precede them.
+fn tab_areas<'a>(pane: Rect, before: u16, names: impl IntoIterator<Item = &'a str>) -> Vec<Rect> {
+    let mut x = pane.x + 1 + before;
+    names
+        .into_iter()
+        .map(|name| {
+            let width = name.len() as u16 + 2;
+            let area = Rect::new(x, pane.y, width, 1).intersection(pane);
+            x += width + 1;
+            area
+        })
+        .collect()
 }
 
 fn pane<'a>(title: impl Into<Line<'a>>, focused: bool) -> Block<'a> {

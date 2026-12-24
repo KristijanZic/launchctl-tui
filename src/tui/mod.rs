@@ -7,16 +7,24 @@ pub mod ui;
 
 use std::{
     collections::VecDeque,
+    io::stdout,
     path::{Path, PathBuf},
+    process::Stdio,
     sync::Arc,
     time::Duration,
 };
 
 use anyhow::Result;
-use crossterm::event::{Event, EventStream, KeyEventKind};
+use crossterm::{
+    clipboard::CopyToClipboard,
+    event::{Event, EventStream, KeyEventKind, MouseEventKind},
+    execute,
+};
 use futures::StreamExt;
 use ratatui::DefaultTerminal;
 use tokio::{
+    io::AsyncWriteExt,
+    process::Command,
     signal::unix::{SignalKind, signal},
     sync::{Notify, mpsc, watch},
     task::JoinSet,
@@ -41,20 +49,36 @@ const REFRESH: Duration = Duration::from_secs(2);
 const REFRESH_SOON: Duration = Duration::from_secs(1);
 const FRAME: Duration = Duration::from_millis(16);
 
+/// Programs the UI runs, which tests replace.
+#[derive(Debug, Clone)]
+pub struct Tools {
+    /// Reads the unified log.
+    pub log: PathBuf,
+    /// Copies its input to the clipboard.
+    pub clipboard: PathBuf,
+}
+
+impl Default for Tools {
+    fn default() -> Self {
+        Self {
+            log: "/usr/bin/log".into(),
+            clipboard: "/usr/bin/pbcopy".into(),
+        }
+    }
+}
+
 /// Run the UI until the user quits, restoring the terminal however it ends.
-/// `log_program` is `/usr/bin/log`, or a stand-in for it.
-pub async fn run<R: Runner>(launchd: Launchd<R>, log_program: &Path, cli: &Cli) -> Result<()> {
-    // Also installs a panic hook that restores the terminal.
-    let mut terminal = ratatui::try_init()?;
-    let result = event_loop(&mut terminal, launchd, log_program.into(), App::new(cli)).await;
-    ratatui::restore();
+pub async fn run<R: Runner>(launchd: Launchd<R>, tools: Tools, cli: &Cli) -> Result<()> {
+    let mut terminal = terminal::start()?;
+    let result = event_loop(&mut terminal, launchd, tools, App::new(cli)).await;
+    terminal::give_back();
     result
 }
 
 async fn event_loop<R: Runner>(
     terminal: &mut DefaultTerminal,
     launchd: Launchd<R>,
-    log_program: PathBuf,
+    tools: Tools,
     mut app: App,
 ) -> Result<()> {
     let (tx, rx) = mpsc::channel(256);
@@ -87,7 +111,7 @@ async fn event_loop<R: Runner>(
     tasks.spawn(inspect(launchd.clone(), inspect_rx, tx.clone()));
     tasks.spawn(work(launchd.clone(), job_rx, tx.clone()));
     tasks.spawn(read_plists(plist_rx, tx.clone()));
-    tasks.spawn(follow_requests(log_program, follow_rx, log_tx));
+    tasks.spawn(follow_requests(tools.log, follow_rx, log_tx));
 
     let mut next_frame = Instant::now();
     while !app.quit {
@@ -111,6 +135,10 @@ async fn event_loop<R: Runner>(
             let Some(effect) = requests.send(effect) else {
                 continue;
             };
+            if let Effect::Copy(text) = effect {
+                tasks.spawn(copy(tools.clipboard.clone(), text, tx.clone()));
+                continue;
+            }
             // What's left needs the terminal, so stop reading from it.
             input.shutdown().await;
             let outcome = match effect {
@@ -166,7 +194,9 @@ impl Requests {
             Effect::FollowLog(request) => drop(self.follow.send_replace(request)),
             // The app runs one job at a time, so there is always room.
             Effect::Perform(job) => drop(self.jobs.try_send(job)),
-            Effect::Page(_) | Effect::Edit(_) | Effect::Authorize(_) => return Some(effect),
+            Effect::Page(_) | Effect::Edit(_) | Effect::Authorize(_) | Effect::Copy(_) => {
+                return Some(effect);
+            }
         }
         None
     }
@@ -177,6 +207,8 @@ async fn read_input(tx: mpsc::Sender<Msg>) {
     while let Some(Ok(event)) = events.next().await {
         let msg = match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => Msg::Key(key),
+            // Terminals also report every movement, which we have no use for.
+            Event::Mouse(mouse) if mouse.kind != MouseEventKind::Moved => Msg::Mouse(mouse),
             Event::Resize(..) => Msg::Resize,
             _ => continue,
         };
@@ -186,6 +218,38 @@ async fn read_input(tx: mpsc::Sender<Msg>) {
     }
     // The terminal is gone, so there is nothing left to show.
     let _ = tx.send(Msg::Quit).await;
+}
+
+/// Copy with the system's tool, and through the terminal as well: over SSH
+/// only the terminal is on the user's own machine.
+async fn copy(program: PathBuf, text: String, tx: mpsc::Sender<Msg>) {
+    // Terminals drop longer sequences, or worse, print them.
+    if text.len() <= 50_000 {
+        let _ = execute!(stdout(), CopyToClipboard::to_clipboard_from(&text));
+    }
+    if let Err(e) = pipe_to(&program, &text).await {
+        let message = format!("Can't copy with {}: {e}", program.display());
+        let _ = tx.send(Msg::Failure(message)).await;
+    }
+}
+
+async fn pipe_to(program: &Path, text: &str) -> std::io::Result<()> {
+    let mut child = Command::new(program)
+        // Without this pbcopy may not treat its input as UTF-8.
+        .env("LC_CTYPE", "UTF-8")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(text.as_bytes()).await?;
+    }
+    let status = child.wait().await?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(status.to_string()))
+    }
 }
 
 async fn watch_signals(tx: mpsc::Sender<Msg>) {

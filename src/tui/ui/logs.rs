@@ -9,14 +9,17 @@ use ratatui::{
 };
 
 use crate::{
-    launchd::logs::{self, Level, LogLine, LogTarget},
+    launchd::logs::{self, Level, LogTarget},
     tui::{
         app::{App, Pane},
-        logs::LogView,
+        logs::{LogRow, LogView, full_text},
     },
 };
 
-use super::{pane, tabs, wrap::wrap};
+use super::{
+    pane, tab_areas, tabs,
+    wrap::{self, breaks},
+};
 
 /// The most rows one log line may take, so a huge line can't fill the pane.
 const MAX_ROWS: usize = 20;
@@ -29,6 +32,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         logs.sources.iter().map(|(name, _)| *name),
         logs.choice,
     ));
+    app.areas.logs = area;
+    app.areas.log_tabs = tab_areas(area, 6, logs.sources.iter().map(|(name, _)| *name));
     let status = if logs.follow {
         " following "
     } else {
@@ -38,6 +43,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     logs.height = usize::from(inner.height).max(1);
+    logs.rows.clear();
     if inner.is_empty() {
         return;
     }
@@ -49,20 +55,30 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
             .dark_gray();
         return frame.render_widget(message, inner);
     }
-    frame.render_widget(Paragraph::new(visible(logs, inner.width.into())), inner);
+    app.areas.log_text = inner;
+    let rows = visible(logs, inner.width.into());
+    let (rows, lines): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+    logs.rows = rows;
+    frame.render_widget(Paragraph::new(lines), inner);
 }
 
+type Laid = (LogRow, Line<'static>);
+
 /// Lay out only the lines that fit, and note which ones they are.
-fn visible(logs: &mut LogView, width: usize) -> Vec<Line<'static>> {
+fn visible(logs: &mut LogView, width: usize) -> Vec<Laid> {
     let count = logs.lines.len();
     if !logs.follow {
         let top = logs.top.min(count - 1);
         let mut rows = Vec::new();
-        for (index, line) in logs.lines.iter().enumerate().skip(top) {
-            let wrapped = layout(line, width);
-            let fits = rows.len() + wrapped.len() <= logs.height;
-            rows.extend(wrapped);
-            if !fits || rows.len() == logs.height {
+        for index in top..count {
+            let mut laid = layout(logs, index, width);
+            if index == top {
+                logs.hidden = logs.hidden.min(laid.len() - 1);
+                laid.drain(..logs.hidden);
+            }
+            rows.extend(laid);
+            if rows.len() >= logs.height {
+                let fits = rows.len() == logs.height;
                 rows.truncate(logs.height);
                 logs.top = top;
                 logs.shown = top..index + usize::from(fits);
@@ -75,37 +91,62 @@ fn visible(logs: &mut LogView, width: usize) -> Vec<Line<'static>> {
     let mut first = count;
     while first > 0 && rows.len() < logs.height {
         first -= 1;
-        for row in layout(&logs.lines[first], width).into_iter().rev() {
+        for row in layout(logs, first, width).into_iter().rev() {
             rows.push_front(row);
         }
     }
-    let hidden = rows.len().saturating_sub(logs.height);
+    logs.hidden = rows.len().saturating_sub(logs.height);
     logs.top = first;
     logs.shown = first..count;
-    rows.into_iter().skip(hidden).collect()
+    rows.into_iter().skip(logs.hidden).collect()
 }
 
-fn layout(line: &LogLine, width: usize) -> Vec<Line<'static>> {
+fn layout(logs: &LogView, index: usize, width: usize) -> Vec<Laid> {
+    let line = &logs.lines[index];
     let base = match line.level {
         Level::Normal => Style::new(),
         Level::Quiet => Style::new().dim(),
         Level::Error => Style::new().red(),
         Level::Marker => Style::new().yellow().italic(),
     };
-    let time = line.time.iter().flat_map(|time| time.chars());
-    let time = time
-        .chain(line.time.as_ref().map(|_| ' '))
-        .map(|c| (c, Style::new().dark_gray()));
+    let time = line
+        .time
+        .as_ref()
+        .map_or(0, |time| time.chars().count() + 1);
     let mut runs = line.text.runs.iter().peekable();
-    let text = line.text.text.char_indices().map(move |(index, c)| {
-        while runs.next_if(|(range, _)| range.end <= index).is_some() {}
-        let style = match runs.peek() {
-            Some((range, style)) if range.contains(&index) => base.patch(convert(style)),
-            _ => base,
-        };
-        (c, style)
-    });
-    wrap(time.chain(text), width, MAX_ROWS)
+    // Style runs count bytes of the text alone.
+    let mut byte = 0;
+    let selected = logs.selected();
+    let chars: Vec<(char, Style)> = full_text(line)
+        .enumerate()
+        .map(|(position, c)| {
+            let mut style = Style::new().dark_gray();
+            if position >= time {
+                while runs.next_if(|(range, _)| range.end <= byte).is_some() {}
+                style = match runs.peek() {
+                    Some((range, style)) if range.contains(&byte) => base.patch(convert(style)),
+                    _ => base,
+                };
+                byte += c.len_utf8();
+            }
+            let spot = (index, position);
+            if selected.is_some_and(|(from, to)| from <= spot && spot <= to) {
+                style = style.reversed();
+            }
+            (c, style)
+        })
+        .collect();
+    breaks(&chars, width, MAX_ROWS)
+        .into_iter()
+        .map(|range| {
+            let text = wrap::line(&chars[range.clone()]);
+            let row = LogRow {
+                line: index,
+                chars: range,
+            };
+            (row, text)
+        })
+        .collect()
 }
 
 fn convert(style: &logs::Style) -> Style {
