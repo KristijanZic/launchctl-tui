@@ -25,7 +25,7 @@ use crate::{
 use super::{
     keymap::{self, Command},
     logs::LogView,
-    modal::{Dialog, Filters, Help, Menu, Modal, Outcome, Palette, Toast},
+    modal::{Dialog, Filters, Help, Menu, Modal, Outcome, Toast},
 };
 
 #[derive(Debug)]
@@ -406,9 +406,6 @@ impl App {
                 let id = self.selected_id()?;
                 self.modal = Some(Modal::Menu(Menu { id, cursor: 0 }));
             }
-            Command::Palette => {
-                self.modal = Some(Modal::Palette(Palette::new(&mut self.matcher)));
-            }
             Command::Filters => self.modal = Some(Modal::Filters(Filters::default())),
             Command::Help => self.modal = Some(Modal::Help(Help::default())),
             Command::CopyPlistPath => return self.copy_plist_path(),
@@ -592,8 +589,8 @@ impl App {
         let step = match (key.code, command) {
             (KeyCode::Down, _) => 1,
             (KeyCode::Up, _) => -1,
-            // Letters are text in the palette.
-            (_, _) if matches!(modal, Modal::Palette(_)) => 0,
+            // Letters are text in a filter.
+            (_, _) if matches!(&modal, Modal::Help(help) if help.typing) => 0,
             (_, Some(Command::Down)) => 1,
             (_, Some(Command::Up)) => -1,
             _ => 0,
@@ -611,16 +608,18 @@ impl App {
                     None
                 }
             },
+            // Esc undoes the filter first.
+            Modal::Help(mut help) if key.code == KeyCode::Esc && help.filter.is_some() => {
+                help.clear_filter();
+                self.modal = Some(Modal::Help(help));
+                None
+            }
             _ if key.code == KeyCode::Esc => None,
-            Modal::Palette(mut palette) => match key.code {
-                KeyCode::Enter => palette.chosen().and_then(|command| self.command(command)),
-                KeyCode::Char('p') if ctrl => None,
-                code => {
-                    palette.edit(code, ctrl, &mut self.matcher);
-                    self.modal = Some(Modal::Palette(palette));
-                    None
-                }
-            },
+            Modal::Help(mut help) if help.typing => {
+                help.type_key(key.code, ctrl);
+                self.modal = Some(Modal::Help(help));
+                None
+            }
             // The key that opened a modal closes it, and so does quit.
             Modal::Menu(_) | Modal::Filters(_) | Modal::Help(_)
                 if command == Some(Command::Quit) =>
@@ -649,9 +648,12 @@ impl App {
                 }
                 None
             }
-            Modal::Help(help) => match (key.code, help.chosen()) {
+            Modal::Help(mut help) => match (key.code, help.chosen()) {
                 (KeyCode::Enter, Some(chosen)) => self.command(chosen),
                 _ => {
+                    if command == Some(Command::Search) {
+                        help.start_filter();
+                    }
                     if command != Some(Command::Help) {
                         self.modal = Some(Modal::Help(help));
                     }
@@ -779,7 +781,6 @@ impl App {
         match modal {
             Modal::Menu(menu) => self.menu_command(&menu, Menu::COMMANDS[index]),
             Modal::Dialog(dialog) => self.conclude(dialog.take(index)),
-            Modal::Palette(palette) => self.command(palette.command(index)?),
             Modal::Filters(_) => {
                 self.toggle_filter(index);
                 self.modal = Some(Modal::Filters(Filters { cursor: index }));

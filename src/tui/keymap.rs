@@ -1,5 +1,5 @@
 //! The single source of truth for key bindings: the keyboard, footer, help
-//! and command palette all read this table.
+//! all read this table.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -35,7 +35,6 @@ pub enum Command {
     CopyPlistPath,
     CopyLogPath,
     Refresh,
-    Palette,
     Help,
     Quit,
     Act(Action),
@@ -74,7 +73,7 @@ impl Group {
 
 pub struct Binding {
     pub command: Command,
-    /// Empty for commands that only the menu and palette offer.
+    /// Empty for commands that only the menu and the keybinds popup offer.
     keys: &'static [(KeyModifiers, KeyCode)],
     /// How the main key is written for the user.
     pub keys_text: &'static str,
@@ -402,14 +401,6 @@ pub const BINDINGS: &[Binding] = &[
         Footer::Never,
     ),
     binding(
-        Command::Palette,
-        &[(CTRL, KeyCode::Char('p'))],
-        "^P",
-        "find any command",
-        Group::Other,
-        Footer::Always("Commands"),
-    ),
-    binding(
         Command::Help,
         &[(NONE, KeyCode::Char('?'))],
         "?",
@@ -511,9 +502,6 @@ impl Command {
                 "Copies the path of the log shown in the logs pane. The unified log isn't a file, so it has no path."
             }
             Self::Refresh => "The list also refreshes by itself every 2 seconds.",
-            Self::Palette => {
-                "Type part of what a command does to find it, then press Enter to run it."
-            }
             Self::Quit => {
                 "If a change is still being made, waits for it to finish. Press it again to quit at once."
             }

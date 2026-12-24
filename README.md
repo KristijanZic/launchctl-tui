@@ -35,7 +35,8 @@ launchctl-tui --filter failed,disabled # only services in these states
 Run it as yourself, not with `sudo`: root can't see your own agents.
 
 `?` lists every key: move with `j`/`k` to read what it does, and press `Enter`
-to run it. `Ctrl+P` finds any command by name. The ones to know:
+to run it. `/` filters the list by description, or by key if you start with `@`.
+The ones to know:
 
 | Key | |
 |---|---|

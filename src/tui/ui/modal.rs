@@ -11,8 +11,8 @@ use crate::{
     launchd::model::Source,
     tui::{
         app::App,
-        keymap::{self, BINDINGS, Command, MOUSE},
-        modal::{Dialog, Filters, Help, Menu, Modal, Palette, Toast},
+        keymap::{self, BINDINGS, Command},
+        modal::{Dialog, Filters, Help, Menu, Modal, Toast},
     },
 };
 
@@ -28,7 +28,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
         match &mut modal {
             Modal::Menu(menu) => draw_menu(frame, area, menu, app),
             Modal::Dialog(dialog) => draw_dialog(frame, area, dialog, app),
-            Modal::Palette(palette) => draw_palette(frame, area, palette, app),
             Modal::Filters(filters) => draw_filters(frame, area, filters, app),
             Modal::Help(help) => draw_help(frame, area, help, app),
         }
@@ -43,8 +42,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
 struct Picker<'a> {
     title: &'a str,
     color: Color,
-    /// Stays in place when the rest scrolls.
-    header: Option<Line<'a>>,
+    /// Stays in place below a separator when the rest scrolls.
+    footer: Option<Line<'a>>,
+    /// The least width and lines, so that filtering doesn't resize the box.
+    least: (usize, usize),
     /// Each line, with its index if it can be picked.
     lines: Vec<(Option<usize>, Line<'a>)>,
     /// The picked line to highlight.
@@ -58,9 +59,11 @@ struct Picker<'a> {
 impl Picker<'_> {
     /// Returns how many lines were skipped.
     fn draw(self, frame: &mut Frame, area: Rect, app: &mut App) -> usize {
-        let above = usize::from(self.header.is_some());
-        let room = usize::from(area.height).saturating_sub(2 + above).max(1);
         let total = self.lines.len();
+        let below = if self.footer.is_some() { 2 } else { 0 };
+        let inner = usize::from(area.height).saturating_sub(2).max(1);
+        let inner = inner.min(total.max(self.least.1));
+        let room = inner.saturating_sub(below).max(1);
         let hidden = total.saturating_sub(room);
         let current = self
             .lines
@@ -81,19 +84,19 @@ impl Picker<'_> {
         .min(hidden);
 
         let widths = self.lines.iter().map(|(_, line)| line.width());
-        let widest = widths.chain(self.header.iter().map(Line::width)).max();
-        let widest = widest.unwrap_or(0).max(self.title.chars().count() + 2);
-        let mut lines: Vec<Line> = self.header.into_iter().collect();
+        let widest = widths.max().unwrap_or(0).max(self.least.0);
+        let widest = widest.max(self.title.chars().count() + 2);
+        let mut lines: Vec<Line> = Vec::new();
         let mut picks = Vec::new();
         for (row, (index, line)) in self.lines.into_iter().skip(skip).take(room).enumerate() {
-            picks.extend(index.map(|index| (row + above, index)));
+            picks.extend(index.map(|index| (row, index)));
             lines.push(if index.is_some() && index == self.cursor {
                 line.reversed()
             } else {
                 line
             });
         }
-        let (width, height) = (cells(widest + 4), cells(lines.len() + 2));
+        let (width, height) = (cells(widest + 4), cells(inner + 2));
         let area = area.centered(Constraint::Length(width), Constraint::Length(height));
         for (row, index) in picks {
             let entry = Rect::new(area.x, area.y + 1 + cells(row), area.width, 1);
@@ -101,8 +104,19 @@ impl Picker<'_> {
         }
         app.areas.modal = area;
         render(frame, area, self.title, lines, self.color);
+        if let Some(footer) = self.footer
+            && room + below <= inner
+            && area.width > 4
+        {
+            let line = "─".repeat(usize::from(area.width) - 2);
+            let line = Line::from(format!("├{line}┤")).fg(self.color);
+            let separator = Rect::new(area.x, area.y + 1 + cells(room), area.width, 1);
+            frame.render_widget(line, separator.intersection(area));
+            let text = Rect::new(area.x + 2, separator.y + 1, area.width - 4, 1);
+            frame.render_widget(footer, text.intersection(area));
+        }
         if hidden > 0 {
-            let top = area.y + 1 + cells(above);
+            let top = area.y + 1;
             let height = cells(room).min(area.bottom().saturating_sub(top + 1));
             let track = Rect::new(area.right().saturating_sub(1), top, 1, height);
             let style = Style::new().fg(self.color);
@@ -137,42 +151,10 @@ fn draw_menu(frame: &mut Frame, area: Rect, menu: &Menu, app: &mut App) {
     let picker = Picker {
         title: &title,
         color: ACTIVE,
-        header: None,
+        footer: None,
+        least: (0, 0),
         lines,
         cursor: Some(menu.cursor),
-        scroll: 0,
-        free: false,
-    };
-    picker.draw(frame, area, app);
-}
-
-fn draw_palette(frame: &mut Frame, area: Rect, palette: &Palette, app: &mut App) {
-    let width = text_width(area).min(56);
-    let mut lines: Vec<_> = palette
-        .entries()
-        .enumerate()
-        .map(|(index, binding)| {
-            let room = width.saturating_sub(7);
-            let help = clip(binding.help, room);
-            let line = Line::from(vec![
-                format!("{help:<room$} ").into(),
-                format!("{:>5} ", binding.keys_text).cyan(),
-            ]);
-            (Some(index), line)
-        })
-        .collect();
-    if lines.is_empty() {
-        lines.push((None, Line::from("No such command").dark_gray()));
-    }
-    let picker = Picker {
-        title: "Commands",
-        color: ACTIVE,
-        header: Some(Line::from(vec![
-            "> ".cyan(),
-            format!("{}▏", palette.query).into(),
-        ])),
-        lines,
-        cursor: Some(palette.cursor),
         scroll: 0,
         free: false,
     };
@@ -205,7 +187,8 @@ fn draw_filters(frame: &mut Frame, area: Rect, filters: &Filters, app: &mut App)
     let picker = Picker {
         title: "Filter",
         color: ACTIVE,
-        header: None,
+        footer: None,
+        least: (0, 0),
         lines,
         cursor: Some(filters.cursor),
         scroll: 0,
@@ -216,30 +199,18 @@ fn draw_filters(frame: &mut Frame, area: Rect, filters: &Filters, app: &mut App)
 
 /// The keybinds, with room below them to explain the highlighted one.
 fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
-    let bindings = BINDINGS
-        .iter()
-        .map(|b| (b.group.title(), b.keys_text, b.help));
-    let mouse = MOUSE.iter().map(|&(keys, text)| ("Mouse", keys, text));
-    let mut lines = Vec::new();
-    let mut section = "";
-    for (index, (title, keys, text)) in bindings.chain(mouse).enumerate() {
-        if title != section {
-            if !section.is_empty() {
-                lines.push((None, Line::default()));
-            }
-            // In the column of the descriptions, past the keys.
-            let line = format!("{:5}  ─── ", "").fg(ACTIVE);
-            lines.push((None, Line::from(vec![line, active(title)])));
-            section = title;
-        }
-        let line = Line::from(vec![format!("{keys:>5}  ").cyan(), text.into()]);
-        lines.push((Some(index), line));
+    let everything: Vec<usize> = (0..Help::entries().count()).collect();
+    let everything = help_lines(&everything);
+    let mut lines = help_lines(&help.found);
+    if lines.is_empty() {
+        lines.push((None, Line::from("No such keybind").dark_gray()));
     }
 
     // Set aside room for the longest explanation, so that nothing jumps
     // around while moving. A small screen needs it for the list.
-    let widest = lines.iter().map(|(_, line)| line.width()).max();
-    let width = widest.unwrap_or(0).min(text_width(area));
+    let widest = everything.iter().map(|(_, line)| line.width()).max();
+    let widest = widest.unwrap_or(0);
+    let width = widest.min(text_width(area));
     let about = BINDINGS.iter().filter_map(|b| b.command.about());
     let longest = about.map(|text| paragraph(text, width).len()).max();
     let below = match area.height {
@@ -247,10 +218,20 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
         height => cells(longest.unwrap_or(0) + 2).min(height / 2),
     };
     let [list, _] = Layout::vertical([Constraint::Fill(1), Constraint::Length(below)]).areas(area);
+    let footer = help.filter.as_ref().map(|filter| {
+        let prompt = "Filter ('@' for keybindings): ";
+        // Keep the end in view, where the typing happens.
+        let room = width.saturating_sub(prompt.len() + 1);
+        let skip = filter.chars().count().saturating_sub(room);
+        let shown: String = filter.chars().skip(skip).collect();
+        let caret = if help.typing { "▏" } else { "" };
+        Line::from(vec![prompt.cyan(), format!("{shown}{caret}").into()])
+    });
     let picker = Picker {
         title: "Keybinds",
         color: ACTIVE,
-        header: None,
+        footer,
+        least: (widest, everything.len()),
         lines,
         cursor: Some(help.cursor),
         scroll: help.scroll,
@@ -271,6 +252,29 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
         render(frame, place, "", lines, Color::DarkGray);
         app.areas.about = place;
     }
+}
+
+/// The given entries under the headings of their sections, each with its
+/// position among them.
+fn help_lines(found: &[usize]) -> Vec<(Option<usize>, Line<'static>)> {
+    let mut lines = Vec::new();
+    let mut section = "";
+    let entries = Help::entries().enumerate();
+    let entries = entries.filter(|(index, _)| found.contains(index));
+    for (position, (_, entry)) in entries.enumerate() {
+        if entry.section != section {
+            if !section.is_empty() {
+                lines.push((None, Line::default()));
+            }
+            // In the column of the descriptions, past the keys.
+            let line = format!("{:5}  ─── ", "").fg(ACTIVE);
+            lines.push((None, Line::from(vec![line, active(entry.section)])));
+            section = entry.section;
+        }
+        let keys = format!("{:>5}  ", entry.keys).cyan();
+        lines.push((Some(position), Line::from(vec![keys, entry.help.into()])));
+    }
+    lines
 }
 
 fn draw_dialog(frame: &mut Frame, area: Rect, dialog: &Dialog, app: &mut App) {
@@ -309,7 +313,8 @@ fn draw_dialog(frame: &mut Frame, area: Rect, dialog: &Dialog, app: &mut App) {
     let picker = Picker {
         title: &dialog.title,
         color: Color::Yellow,
-        header: None,
+        footer: None,
+        least: (0, 0),
         lines,
         cursor: None,
         scroll: 0,

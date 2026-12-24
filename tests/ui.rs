@@ -19,7 +19,7 @@ use launchctl_tui::{
     tui::{
         app::{App, EditRequest, Effect, Msg, Paged, Pane},
         keymap::{BINDINGS, Command},
-        modal::Modal,
+        modal::{Help, Modal},
         ui,
     },
 };
@@ -614,39 +614,93 @@ async fn help_lists_every_binding() {
     assert!(app.modal.is_none());
 }
 
-#[tokio::test]
-async fn the_palette_offers_and_finds_every_command() {
-    let mut app = app(&[]).await;
-    for binding in BINDINGS {
-        control(&mut app, 'p');
-        let Some(Modal::Palette(palette)) = &app.modal else {
-            panic!("no palette");
-        };
-        assert_eq!(palette.entries().count(), BINDINGS.len());
-        type_text(&mut app, binding.help);
-        let Some(Modal::Palette(palette)) = &app.modal else {
-            panic!("no palette");
-        };
-        assert_eq!(palette.chosen(), Some(binding.command), "{}", binding.help);
-        press(&mut app, KeyCode::Esc);
+fn keybinds(app: &App) -> &Help {
+    match &app.modal {
+        Some(Modal::Help(help)) => help,
+        other => panic!("expected the keybinds, got {other:?}"),
     }
 }
 
+/// The descriptions of what the filter lets through.
+fn found(app: &App) -> Vec<&'static str> {
+    let entries: Vec<_> = Help::entries().collect();
+    let found = &keybinds(app).found;
+    found.iter().map(|&index| entries[index].help).collect()
+}
+
 #[tokio::test]
-async fn the_palette_runs_what_was_chosen() {
+async fn keybinds_can_be_filtered_by_description() {
     let mut app = app_on("com.example.hotkeys").await;
-    control(&mut app, 'p');
-    // Letters that are bound elsewhere are only text here.
-    type_text(&mut app, "reload");
+    press(&mut app, KeyCode::Char('?'));
+    let before = draw(&mut app, 80, 24);
+    let place = app.areas.modal;
+    assert!(!before.backend().to_string().contains("Filter ("));
+    // Letters that are bound elsewhere are only text here, and case and
+    // the order of words don't matter.
+    type_text(&mut app, "/PLIST reload");
+    assert_eq!(found(&app), ["reload the service after its plist changed"]);
     insta::assert_snapshot!(draw(&mut app, 80, 24).backend());
+    assert_eq!(app.areas.modal, place, "the popup keeps its size");
+    // Enter keeps the results, and only then runs one.
+    assert!(press(&mut app, KeyCode::Enter).is_empty());
+    assert!(!keybinds(&app).typing);
     press(&mut app, KeyCode::Enter);
     assert!(matches!(&app.modal, Some(Modal::Dialog(dialog)) if dialog.title.contains("Reload")));
-    press(&mut app, KeyCode::Esc);
+}
 
-    control(&mut app, 'p');
-    type_text(&mut app, "zzzz");
-    draw(&mut app, 80, 24);
+#[tokio::test]
+async fn keybinds_can_be_filtered_by_key() {
+    let mut app = app(&[]).await;
+    let highlighted = |app: &App| keybinds(app).chosen();
+    // Every key finds itself.
+    for binding in BINDINGS.iter().filter(|b| !b.keys_text.is_empty()) {
+        press(&mut app, KeyCode::Char('?'));
+        type_text(&mut app, "/@");
+        type_text(&mut app, binding.keys_text);
+        assert_eq!(highlighted(&app), Some(binding.command), "{}", binding.help);
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Esc);
+    }
+    press(&mut app, KeyCode::Char('?'));
+    type_text(&mut app, "/@x");
+    assert_eq!(
+        found(&app),
+        ["stop the service (SIGTERM)", "kill the service (SIGKILL)"]
+    );
+    // An @ alone leaves out only what has no key.
+    press(&mut app, KeyCode::Backspace);
+    assert_eq!(found(&app).len(), Help::entries().count() - 1);
+}
+
+#[tokio::test]
+async fn escape_clears_the_keybind_filter_before_closing() {
+    let mut app = app(&[]).await;
+    press(&mut app, KeyCode::Char('?'));
+    let all = found(&app).len();
+    type_text(&mut app, "/zzzz");
+    assert!(found(&app).is_empty());
+    let screen = draw(&mut app, 80, 24).backend().to_string();
+    assert!(screen.contains("No such keybind"));
+    // With nothing to move to or run, nothing happens.
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Enter);
     assert!(press(&mut app, KeyCode::Enter).is_empty());
+    assert!(keybinds(&app).chosen().is_none());
+
+    // Typing can go on after keeping the results.
+    press(&mut app, KeyCode::Char('/'));
+    control(&mut app, 'u');
+    assert_eq!(found(&app).len(), all);
+    type_text(&mut app, "quit");
+    let quit = keybinds(&app).chosen();
+    assert_eq!(quit, Some(Command::Quit));
+    press(&mut app, KeyCode::Enter);
+    press(&mut app, KeyCode::Esc);
+    // Everything is back, with the same line highlighted.
+    assert_eq!(found(&app).len(), all);
+    assert_eq!(keybinds(&app).chosen(), quit);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.modal.is_none());
 }
 
 #[tokio::test]
@@ -879,18 +933,25 @@ async fn dialogs_can_be_clicked_but_not_clicked_away() {
 
 #[tokio::test]
 async fn every_popup_draws_at_any_size() {
-    for command in [
-        Command::Menu,
-        Command::Palette,
-        Command::Filters,
-        Command::Help,
+    for keys in [
+        "\n",
+        "f",
+        "?",
+        "?/",
+        "?/@zz",
+        "?/a long description that is not there",
     ] {
-        let binding = BINDINGS.iter().find(|b| b.command == command).unwrap();
         let mut app = app_on("com.example.hotkeys").await;
-        control(&mut app, 'p');
-        type_text(&mut app, binding.help);
-        press(&mut app, KeyCode::Enter);
-        assert!(app.modal.is_some(), "{command:?}");
+        for c in keys.chars() {
+            press(
+                &mut app,
+                match c {
+                    '\n' => KeyCode::Enter,
+                    c => KeyCode::Char(c),
+                },
+            );
+        }
+        assert!(app.modal.is_some(), "{keys:?}");
         for (width, height) in [(1, 1), (3, 2), (12, 5), (40, 15), (300, 90)] {
             draw(&mut app, width, height);
             press(&mut app, KeyCode::Down);
@@ -1037,7 +1098,7 @@ async fn the_footer_always_leads_to_the_keybinds() {
     press(&mut app, KeyCode::Char('3'));
     assert_eq!(
         footer(&mut app, 120),
-        "Move: j/k | Tabs: [/] | Follow: F | Pager: o | Copy path: Y | Commands: ^P | Quit: q | Keybinds: ?"
+        "Move: j/k | Tabs: [/] | Follow: F | Pager: o | Copy path: Y | Quit: q | Keybinds: ?"
     );
     for key in ['1', '2', '3'] {
         press(&mut app, KeyCode::Char(key));
@@ -1154,25 +1215,22 @@ async fn popups_that_scroll_have_a_scrollbar_too() {
             .collect();
         (rows, area.height - 2)
     };
-    for key in ["?", "f", "enter", "palette"] {
+    for key in ["?", "f", "enter"] {
         let mut app = app_on("com.example.hotkeys").await;
         match key {
             "enter" => press(&mut app, KeyCode::Enter),
-            "palette" => control(&mut app, 'p'),
             _ => press(&mut app, KeyCode::Char(key.chars().next().unwrap())),
         };
         assert!(bar(&mut app, 80).0.is_empty(), "{key}: it all fits");
         let (rows, height) = bar(&mut app, 10);
-        // The palette's search line stays put, so the bar starts below it.
-        let top = u16::from(key == "palette");
-        assert_eq!(rows.first(), Some(&top), "{key}");
+        assert_eq!(rows.first(), Some(&0), "{key}");
         assert!(!rows.contains(&(height - 1)), "{key}");
         for _ in 0..100 {
             press(&mut app, KeyCode::Down);
         }
         let (rows, height) = bar(&mut app, 10);
         assert_eq!(rows.last(), Some(&(height - 1)), "{key}");
-        assert!(!rows.contains(&top), "{key}");
+        assert!(!rows.contains(&0), "{key}");
     }
 }
 
@@ -1193,13 +1251,11 @@ async fn popup_titles_have_the_color_of_their_border() {
         ('?', "Keybinds", Color::Cyan),
         ('f', "Filter", Color::Cyan),
         ('\n', "com.example.hotkeys", Color::Cyan),
-        ('p', "Commands", Color::Cyan),
         ('x', "Stop com.example.hotkeys?", Color::Yellow),
     ] {
         let mut app = app_on("com.example.hotkeys").await;
         match key {
             '\n' => press(&mut app, KeyCode::Enter),
-            'p' => control(&mut app, 'p'),
             key => press(&mut app, KeyCode::Char(key)),
         };
         let terminal = draw(&mut app, 100, 40);

@@ -3,10 +3,6 @@
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use nucleo_matcher::{
-    Matcher, Utf32Str,
-    pattern::{AtomKind, CaseMatching, Normalization, Pattern},
-};
 
 use crate::{
     cli::Filter,
@@ -18,13 +14,12 @@ use crate::{
     },
 };
 
-use super::keymap::{BINDINGS, Binding, Command, MOUSE};
+use super::keymap::{self, BINDINGS, Command, MOUSE};
 
 #[derive(Debug)]
 pub enum Modal {
     Menu(Menu),
     Dialog(Dialog),
-    Palette(Palette),
     Filters(Filters),
     Help(Help),
 }
@@ -35,9 +30,24 @@ impl Modal {
         match self {
             Self::Menu(_) => vec![("Move", "j/k"), ("Run", "Enter"), ("Close", "Esc")],
             Self::Dialog(_) => vec![("First choice", "Enter")],
-            Self::Palette(_) => vec![("Move", "↑/↓"), ("Run", "Enter"), ("Close", "Esc")],
             Self::Filters(_) => vec![("Move", "j/k"), ("Toggle", "Space"), ("Close", "Esc")],
-            Self::Help(_) => vec![("Move", "j/k"), ("Run", "Enter"), ("Close", "Esc")],
+            Self::Help(help) if help.typing => {
+                vec![("Keep results", "Enter"), ("Erase", "^U"), ("Clear", "Esc")]
+            }
+            Self::Help(help) => {
+                let esc = if help.filter.is_some() {
+                    "Clear"
+                } else {
+                    "Close"
+                };
+                let search = keymap::keys_for(Command::Search);
+                vec![
+                    ("Move", "j/k"),
+                    ("Run", "Enter"),
+                    ("Filter", search),
+                    (esc, "Esc"),
+                ]
+            }
         }
     }
 
@@ -57,11 +67,10 @@ impl Modal {
     pub fn step(&mut self, by: isize) {
         let (cursor, count) = match self {
             Self::Menu(menu) => (&mut menu.cursor, Menu::COMMANDS.len()),
-            Self::Palette(palette) => (&mut palette.cursor, palette.found.len()),
             Self::Filters(filters) => (&mut filters.cursor, Filters::COUNT),
             Self::Help(help) => {
                 help.wheeled = false;
-                (&mut help.cursor, Help::COUNT)
+                (&mut help.cursor, help.found.len())
             }
             Self::Dialog(_) => return,
         };
@@ -98,70 +107,6 @@ impl Menu {
     }
 }
 
-/// Every command, found by typing part of its description.
-#[derive(Debug)]
-pub struct Palette {
-    pub query: String,
-    pub cursor: usize,
-    /// Indices into `BINDINGS`, best match first.
-    found: Vec<usize>,
-}
-
-impl Palette {
-    pub fn new(matcher: &mut Matcher) -> Self {
-        let mut palette = Self {
-            query: String::new(),
-            cursor: 0,
-            found: Vec::new(),
-        };
-        palette.search(matcher);
-        palette
-    }
-
-    pub fn entries(&self) -> impl Iterator<Item = &'static Binding> {
-        self.found.iter().map(|&index| &BINDINGS[index])
-    }
-
-    pub fn command(&self, index: usize) -> Option<Command> {
-        self.found.get(index).map(|&index| BINDINGS[index].command)
-    }
-
-    pub fn chosen(&self) -> Option<Command> {
-        self.command(self.cursor)
-    }
-
-    pub fn edit(&mut self, key: KeyCode, ctrl: bool, matcher: &mut Matcher) {
-        match key {
-            KeyCode::Char('u') if ctrl => self.query.clear(),
-            KeyCode::Char(c) if !ctrl => self.query.push(c),
-            KeyCode::Backspace => drop(self.query.pop()),
-            _ => return,
-        }
-        self.search(matcher);
-    }
-
-    fn search(&mut self, matcher: &mut Matcher) {
-        let pattern = Pattern::new(
-            &self.query,
-            CaseMatching::Ignore,
-            Normalization::Smart,
-            AtomKind::Fuzzy,
-        );
-        let mut buffer = Vec::new();
-        let mut scored: Vec<(u32, usize)> = BINDINGS
-            .iter()
-            .enumerate()
-            .filter_map(|(index, binding)| {
-                let help = Utf32Str::new(binding.help, &mut buffer);
-                Some((pattern.score(help, matcher)?, index))
-            })
-            .collect();
-        scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        self.found = scored.into_iter().map(|(_, index)| index).collect();
-        self.cursor = 0;
-    }
-}
-
 /// Checkboxes for states, then for sources.
 #[derive(Debug, Default)]
 pub struct Filters {
@@ -172,10 +117,16 @@ impl Filters {
     const COUNT: usize = Filter::ALL.len() + Source::ALL.len();
 }
 
-/// Every keybind, then what the mouse does.
-#[derive(Debug, Default)]
+/// Every keybind, then what the mouse does, narrowed down by a filter.
+#[derive(Debug)]
 pub struct Help {
-    /// Index into `BINDINGS`, and past its end into `MOUSE`.
+    /// Text to find in the descriptions, or after an `@` in the keys.
+    pub filter: Option<String>,
+    /// Whether keys go to the filter.
+    pub typing: bool,
+    /// Indices into [`Help::entries`] of what the filter lets through.
+    pub found: Vec<usize>,
+    /// Index into `found`.
     pub cursor: usize,
     /// Lines above the first one in view.
     pub scroll: usize,
@@ -183,12 +134,105 @@ pub struct Help {
     pub wheeled: bool,
 }
 
+/// A line of the keybinds.
+pub struct Entry {
+    pub section: &'static str,
+    pub keys: &'static str,
+    pub help: &'static str,
+    /// What Enter does, except for the mouse's lines.
+    pub command: Option<Command>,
+}
+
+impl Default for Help {
+    fn default() -> Self {
+        Self {
+            filter: None,
+            typing: false,
+            found: (0..Self::entries().count()).collect(),
+            cursor: 0,
+            scroll: 0,
+            wheeled: false,
+        }
+    }
+}
+
 impl Help {
-    const COUNT: usize = BINDINGS.len() + MOUSE.len();
+    pub fn entries() -> impl Iterator<Item = Entry> {
+        let bindings = BINDINGS.iter().map(|binding| Entry {
+            section: binding.group.title(),
+            keys: binding.keys_text,
+            help: binding.help,
+            command: Some(binding.command),
+        });
+        let mouse = MOUSE.iter().map(|&(keys, help)| Entry {
+            section: "Mouse",
+            keys,
+            help,
+            command: None,
+        });
+        bindings.chain(mouse)
+    }
 
     /// The highlighted command, unless it is something the mouse does.
     pub fn chosen(&self) -> Option<Command> {
-        BINDINGS.get(self.cursor).map(|binding| binding.command)
+        Self::entries().nth(*self.found.get(self.cursor)?)?.command
+    }
+
+    /// Start typing, or go on with an earlier filter.
+    pub fn start_filter(&mut self) {
+        self.filter.get_or_insert_default();
+        self.typing = true;
+    }
+
+    /// Show everything again, with the same line highlighted.
+    pub fn clear_filter(&mut self) {
+        let highlighted = self.found.get(self.cursor).copied();
+        *self = Self {
+            cursor: highlighted.unwrap_or(0),
+            ..Self::default()
+        };
+    }
+
+    /// Handle a key other than Esc while typing.
+    pub fn type_key(&mut self, key: KeyCode, ctrl: bool) {
+        let filter = self.filter.get_or_insert_default();
+        match key {
+            KeyCode::Enter => {
+                self.typing = false;
+                // Nothing typed is nothing to keep.
+                if filter.is_empty() {
+                    self.clear_filter();
+                }
+                return;
+            }
+            KeyCode::Char('u') if ctrl => filter.clear(),
+            KeyCode::Char(c) if !ctrl => filter.push(c),
+            KeyCode::Backspace => drop(filter.pop()),
+            _ => return,
+        }
+        let filter = filter.to_lowercase();
+        let words: Vec<&str> = filter.split_whitespace().collect();
+        let matches = |entry: &Entry| match filter.trim_start().strip_prefix('@') {
+            Some(keys) => !entry.keys.is_empty() && entry.keys.to_lowercase().contains(keys.trim()),
+            None => {
+                let help = entry.help.to_lowercase();
+                words.iter().all(|word| help.contains(word))
+            }
+        };
+        let found = Self::entries().enumerate();
+        self.found = found
+            .filter(|(_, entry)| matches(entry))
+            .map(|(index, _)| index)
+            .collect();
+        // Many keys contain a letter such as `p`, so prefer the key itself.
+        let typed = self.filter.as_deref().unwrap_or("").trim();
+        let exact = typed.strip_prefix('@').and_then(|keys| {
+            let mut found = self.found.iter();
+            found.position(|&index| Self::entries().nth(index).is_some_and(|e| e.keys == keys))
+        });
+        self.cursor = exact.unwrap_or(0);
+        self.scroll = 0;
+        self.wheeled = false;
     }
 }
 
