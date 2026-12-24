@@ -20,6 +20,8 @@ use super::{ACTIVE, SEARCHING, active, draw_separator, draw_thumb, prompt, wrap:
 
 /// Widest text inside a box.
 const TEXT: u16 = 68;
+/// Least width of the text in the menu, so that explanations stay short.
+const MENU: usize = 48;
 
 /// Draw whatever covers the panes.
 pub fn draw(frame: &mut Frame, area: Rect, app: &mut App) {
@@ -128,13 +130,14 @@ impl Picker<'_> {
     }
 }
 
+/// What can be done to a service, and below it what the highlighted action does.
 fn draw_menu(frame: &mut Frame, area: Rect, menu: &Menu, app: &mut App) {
     let Some(service) = app.selected() else {
         return;
     };
     let width = text_width(area);
     let title = service.id.label.clone();
-    let lines = Menu::COMMANDS
+    let lines: Vec<_> = Menu::COMMANDS
         .iter()
         .enumerate()
         .map(|(index, &command)| {
@@ -150,17 +153,32 @@ fn draw_menu(frame: &mut Frame, area: Rect, menu: &Menu, app: &mut App) {
             (Some(index), line)
         })
         .collect();
+    let widths = lines.iter().map(|(_, line): &(_, Line)| line.width());
+    let widest = widths.max().unwrap_or(0).max(MENU);
+    let widest = widest.max(title.chars().count() + 2).min(width);
+    // The choices matter more than half an explanation.
+    let below = about_height(Menu::COMMANDS, widest);
+    let fits = cells(lines.len() + 2).saturating_add(below) <= area.height;
+    let below = if fits { below } else { 0 };
+    let [list, _] = Layout::vertical([Constraint::Fill(1), Constraint::Length(below)]).areas(area);
     let picker = Picker {
         title: &title,
         color: ACTIVE,
         footer: None,
-        least: (0, 0),
+        least: (widest, 0),
         lines,
         cursor: Some(menu.cursor),
         scroll: 0,
         free: false,
     };
-    picker.draw(frame, area, app);
+    picker.draw(frame, list, app);
+    draw_about(
+        frame,
+        Menu::COMMANDS[menu.cursor].about(),
+        widest,
+        below,
+        app,
+    );
 }
 
 fn draw_filters(frame: &mut Frame, area: Rect, filters: &Filters, app: &mut App) {
@@ -218,11 +236,9 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     let widest = everything.iter().map(|(_, line)| line.width()).max();
     let widest = widest.unwrap_or(0);
     let width = widest.min(text_width(area));
-    let about = BINDINGS.iter().filter_map(|b| b.command.about());
-    let longest = about.map(|text| paragraph(text, width).len()).max();
     let below = match area.height {
         0..14 => 0,
-        height => cells(longest.unwrap_or(0) + 2).min(height / 2),
+        height => about_height(BINDINGS.iter().map(|b| b.command), width).min(height / 2),
     };
     let [list, _] = Layout::vertical([Constraint::Fill(1), Constraint::Length(below)]).areas(area);
     let footer = help.filter.as_ref().map(|filter| {
@@ -241,19 +257,32 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     };
     help.scroll = picker.draw(frame, list, app);
 
-    if below > 0
-        && let Some(text) = help.chosen().and_then(Command::about)
-    {
-        let mut lines = paragraph(text, width);
-        lines.truncate(usize::from(below) - 2);
-        let place = Rect {
-            y: app.areas.modal.bottom(),
-            height: cells(lines.len() + 2),
-            ..app.areas.modal
-        };
-        render(frame, place, "", lines, Color::Reset);
-        app.areas.about = place;
-    }
+    let text = help.chosen().and_then(Command::about);
+    draw_about(frame, text, width, below, app);
+}
+
+/// The height of a box for the longest explanation of these commands.
+fn about_height(commands: impl IntoIterator<Item = Command>, width: usize) -> u16 {
+    let about = commands.into_iter().filter_map(Command::about);
+    let longest = about.map(|text| paragraph(text, width).len()).max();
+    cells(longest.unwrap_or(0) + 2)
+}
+
+/// Explain what is highlighted in a box right below the popup, if there is
+/// something to say and room was set aside.
+fn draw_about(frame: &mut Frame, text: Option<&str>, width: usize, room: u16, app: &mut App) {
+    let Some(text) = text.filter(|_| room > 2) else {
+        return;
+    };
+    let mut lines = paragraph(text, width);
+    lines.truncate(usize::from(room) - 2);
+    let place = Rect {
+        y: app.areas.modal.bottom(),
+        height: cells(lines.len() + 2),
+        ..app.areas.modal
+    };
+    render(frame, place, "", lines, Color::Reset);
+    app.areas.about = place;
 }
 
 /// The given entries under the headings of their sections, each with its

@@ -20,7 +20,7 @@ use launchctl_tui::{
         app::{App, Divider, EditRequest, Effect, Msg, Paged, Pane},
         keymap::{BINDINGS, Command},
         layout::{self, Layout, Share},
-        modal::{Help, Modal},
+        modal::{Help, Menu, Modal},
         ui,
     },
 };
@@ -1925,5 +1925,41 @@ async fn pane_sizes_are_saved_however_a_drag_ends() {
         assert!(saves(&effects), "{name}");
         // Once is enough.
         assert!(!saves(&mouse(&mut app, MouseEventKind::Up(left), 44, 5)));
+    }
+}
+
+#[tokio::test]
+async fn the_action_menu_explains_what_actions_do() {
+    // Side by side, stacked, and too low for more than the actions.
+    for (width, height) in [(120, 40), (80, 24), (40, 24), (80, 15)] {
+        let mut app = app_on("com.example.hotkeys").await;
+        press(&mut app, KeyCode::Enter);
+        draw(&mut app, width, height);
+        let menu = app.areas.modal;
+        for command in Menu::COMMANDS {
+            let terminal = draw(&mut app, width, height);
+            let buffer = terminal.backend().buffer();
+            assert_eq!(app.areas.modal, menu, "nothing jumps around");
+            assert_eq!(app.areas.entries.len(), Menu::COMMANDS.len());
+            let about = app.areas.about;
+            if height == 15 {
+                assert!(about.is_empty());
+            } else {
+                assert_eq!((about.x, about.y), (menu.x, menu.bottom()));
+                assert_eq!(about.width, menu.width);
+                let shown: Vec<String> = (about.top() + 1..about.bottom() - 1)
+                    .map(|y| {
+                        let row = about.left() + 2..about.right() - 2;
+                        let row: String = row.map(|x| buffer[(x, y)].symbol()).collect();
+                        row.trim().to_owned()
+                    })
+                    .collect();
+                assert_eq!(shown.join(" "), command.about().unwrap());
+                // Clicking on it to read doesn't close the menu.
+                click(&mut app, about);
+                assert!(matches!(app.modal, Some(Modal::Menu(_))));
+            }
+            press(&mut app, KeyCode::Char('j'));
+        }
     }
 }
