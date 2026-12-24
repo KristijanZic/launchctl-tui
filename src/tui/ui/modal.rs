@@ -16,7 +16,7 @@ use crate::{
     },
 };
 
-use super::{draw_thumb, wrap::wrap};
+use super::{ACTIVE, draw_thumb, wrap::wrap};
 
 /// Widest text inside a box.
 const TEXT: u16 = 68;
@@ -126,7 +126,7 @@ fn draw_menu(frame: &mut Frame, area: Rect, menu: &Menu, app: &mut App) {
         .collect();
     let picker = Picker {
         title: &title,
-        color: Color::Cyan,
+        color: ACTIVE,
         header: None,
         lines,
         cursor: Some(menu.cursor),
@@ -155,7 +155,7 @@ fn draw_palette(frame: &mut Frame, area: Rect, palette: &Palette, app: &mut App)
     }
     let picker = Picker {
         title: "Commands",
-        color: Color::Cyan,
+        color: ACTIVE,
         header: Some(Line::from(vec![
             "> ".cyan(),
             format!("{}▏", palette.query).into(),
@@ -192,7 +192,7 @@ fn draw_filters(frame: &mut Frame, area: Rect, filters: &Filters, app: &mut App)
     }
     let picker = Picker {
         title: "Filter",
-        color: Color::Cyan,
+        color: ACTIVE,
         header: None,
         lines,
         cursor: Some(filters.cursor),
@@ -231,7 +231,7 @@ fn draw_help(frame: &mut Frame, area: Rect, help: &mut Help, app: &mut App) {
     );
     let picker = Picker {
         title: "Keybinds",
-        color: Color::Cyan,
+        color: ACTIVE,
         header: None,
         lines,
         cursor: None,
@@ -317,7 +317,9 @@ fn render(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, color: C
         .border_style(color)
         .padding(Padding::horizontal(1));
     if !title.is_empty() {
-        block = block.title(Span::from(format!(" {title} ")).reset().bold());
+        // The border, and so its colour, runs into the title.
+        let title = vec!["─".fg(color), title.fg(color).bold()];
+        block = block.title(Line::from(title));
     }
     frame.render_widget(Clear, area);
     frame.render_widget(Paragraph::new(lines).block(block), area);

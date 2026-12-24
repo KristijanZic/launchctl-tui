@@ -1159,3 +1159,29 @@ async fn keybinds_popup() {
     press(&mut app, KeyCode::Char('?'));
     insta::assert_snapshot!(draw(&mut app, 80, 24).backend());
 }
+
+#[tokio::test]
+async fn popup_titles_have_the_color_of_their_border() {
+    // A question's border is yellow, so its title is too.
+    for (key, title, color) in [
+        ('?', "Keybinds", Color::Cyan),
+        ('f', "Filter", Color::Cyan),
+        ('\n', "com.example.hotkeys", Color::Cyan),
+        ('p', "Commands", Color::Cyan),
+        ('x', "Stop com.example.hotkeys?", Color::Yellow),
+    ] {
+        let mut app = app_on("com.example.hotkeys").await;
+        match key {
+            '\n' => press(&mut app, KeyCode::Enter),
+            'p' => control(&mut app, 'p'),
+            key => press(&mut app, KeyCode::Char(key)),
+        };
+        let terminal = draw(&mut app, 100, 40);
+        let buffer = terminal.backend().buffer();
+        let area = app.areas.modal;
+        for (x, c) in format!("╭─{title}─").chars().enumerate() {
+            let cell = &buffer[(area.x + x as u16, area.y)];
+            assert_eq!((cell.symbol(), cell.fg), (c.to_string().as_str(), color));
+        }
+    }
+}
