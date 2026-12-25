@@ -13,9 +13,24 @@ remembering `launchctl` syntax. Inspired by
 
 ## Install
 
-You need a Mac; the Nix package is for Apple silicon.
+You need a Mac.
 
-If you don't have Nix, install
+### With Homebrew
+
+```sh
+brew install KristijanZic/tap/launchctl-tui
+```
+
+Later, to upgrade or remove it:
+
+```sh
+brew upgrade launchctl-tui
+brew uninstall launchctl-tui
+```
+
+### With Nix
+
+The Nix package is for Apple silicon. If you don't have Nix, install
 [Determinate Nix](https://docs.determinate.systems/getting-started/individuals/)
 first: download and open its
 [macOS package](https://install.determinate.systems/determinate-pkg/stable/Universal),
