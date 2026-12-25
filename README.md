@@ -85,6 +85,19 @@ configuration instead.
 
 ### With Cargo
 
+To build it yourself, with Rust 1.89 or newer:
+
+```sh
+cargo install launchctl-tui --locked
+```
+
+Or, with [cargo-binstall](https://github.com/cargo-bins/cargo-binstall), to
+download the released program instead:
+
+```sh
+cargo binstall launchctl-tui
+```
+
 From a copy of the source:
 
 ```sh

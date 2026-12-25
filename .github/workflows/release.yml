@@ -28,6 +28,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+          components: clippy, rustfmt
 
       - name: Check that the tag matches Cargo.toml
         if: github.ref_type == 'tag'
@@ -44,6 +45,16 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+
+      - name: Check the code and the crate
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked --no-fail-fast
+          cargo package --locked
 
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}

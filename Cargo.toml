@@ -1,11 +1,28 @@
 [package]
 name = "launchctl-tui"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
+rust-version = "1.89"
 license = "MIT"
 description = "A terminal UI for macOS launchd services"
+repository = "https://github.com/KristijanZic/launchctl-tui"
+readme = "README.md"
+keywords = ["launchd", "launchctl", "macos", "tui", "ratatui"]
+categories = ["command-line-utilities"]
+# Cargo can't read this repository's SHA-256 Git hashes, so without this list
+# it would also package untracked files.
+include = ["/src/**", "/tests/**", "/examples/**", "/README.md", "/LICENSE"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+# Matches the archives made by .github/workflows/release.yml.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.docs.rs]
+default-target = "aarch64-apple-darwin"
 
 [dependencies]
 anyhow = "1.0.105"

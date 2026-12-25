@@ -99,16 +99,14 @@ impl Runner for Fake {
         if args[0] == "print" && self.unloaded(args[1]) {
             return Err(failed("Could not find service"));
         }
-        if self
-            .changes
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|c| c.contains("bootout"))
         {
-            let _ = self
-                .lingers
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+            // The lock also keeps two calls from counting down at once.
+            let changes = self.changes.lock().unwrap();
+            if changes.iter().any(|c| c.contains("bootout"))
+                && self.lingers.load(Ordering::SeqCst) > 0
+            {
+                self.lingers.fetch_sub(1, Ordering::SeqCst);
+            }
         }
         let text = match command.as_str() {
             "print gui/501" => fixture!("gui"),
