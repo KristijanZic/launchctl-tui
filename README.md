@@ -2,6 +2,16 @@
   <img src="assets/logo.svg" alt="launchctl-tui" width="600">
 </h1>
 
+<div align="center">
+
+[![Nix: flake](https://img.shields.io/badge/Nix-flake-5277C3?logo=nixos&logoColor=white)](#with-nix)
+[![Homebrew version](https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fraw.githubusercontent.com%2FKristijanZic%2Fhomebrew-tap%2Fmaster%2FFormula%2Flaunchctl-tui.rb&search=download%2Fv(%5B0-9.%5D%2B)&replace=v%241&label=homebrew&logo=homebrew&logoColor=white&color=FBB040)](#with-homebrew)
+[![crates.io version](https://img.shields.io/crates/v/launchctl-tui)](https://crates.io/crates/launchctl-tui)
+![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey)
+[![License: MIT](https://img.shields.io/crates/l/launchctl-tui)](https://github.com/KristijanZic/launchctl-tui/blob/master/LICENSE)
+
+</div>
+
 A fast and simple TUI for macOS launchd services: see what is running,
 read plists and logs, start, stop, load or edit services without
 remembering `launchctl` syntax. Inspired by
